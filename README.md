@@ -308,12 +308,16 @@ python3 fleet/onboard.py --inventory fleet/inventory.json --dry-run   # preview
 python3 fleet/onboard.py --inventory fleet/inventory.json             # onboard them all
 ```
 
-Per VM it installs the SSH key, deploys the repo, runs the self-test, **saves the SQLcl
-`dba_ai_conn` wallet connection**, and registers **both** MCP servers — namespaced
-(`oracle-dba-ops-<vm>`, `sqlcl-<vm>`) so multiple VMs coexist. You type each VM's SSH and DB
-password **once** when prompted; nothing is stored on disk or on a command line. It writes
-`.mcp.json` directly (more reliable than `claude mcp add`). Details + troubleshooting:
-[`fleet/README.md`](fleet/README.md).
+Per VM it installs the SSH key, deploys the repo, and runs an on-VM **auto-provisioner** that
+detects `ORACLE_HOME`/SQLcl, **finds or installs Java 17** (which `sql -mcp` needs but the bundled
+JDK lacks), writes a self-contained SQLcl wrapper, and **saves the `dba_ai_conn` connection** —
+preferring OS-auth `/ as sysdba` (no listener needed) and otherwise auto-discovering the
+host/port/service from `lsnrctl` (after `ALTER SYSTEM REGISTER`) and verifying it. Then it registers
+**both** MCP servers, namespaced (`oracle-dba-ops-<vm>`, `sqlcl-<vm>`), so multiple VMs coexist. You
+type each VM's SSH and DB password **once**; nothing is stored on disk or on a command line. It
+writes `.mcp.json` directly (more reliable than `claude mcp add`). All the field gotchas — Java 17,
+the env-not-set-over-SSH problem, the 1521-vs-1522 / NAT-IP / `.localdomain` listener mess, bracketed
+paste — are handled or documented in [`fleet/README.md`](fleet/README.md).
 
 > **Linux fleets & `.ps1`:** the MCP servers run **on each Linux VM** (over SSH), so they
 > auto-select the `.sh` scripts — the `.ps1` files are simply unused there (they exist for

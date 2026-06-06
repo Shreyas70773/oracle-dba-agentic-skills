@@ -13,8 +13,9 @@
       "sqlcl": {
         "enabled": true,
         "conn_name": "dba_ai_conn",
-        "db_user": "DBA_AI",
-        "db_connect": "//localhost:1521/FREEPDB1"
+        "db_user": "sys",
+        "sysdba": true,
+        "_comment": "SYSDBA + sysdba:true => the provisioner uses OS-auth (/ as sysdba), so NO listener/port/service needed. For a least-privilege user instead, set db_user/db_connect (e.g. \"db_user\":\"DBA_AI\",\"db_connect\":\"//10.0.2.15:1522/orclpdb.localdomain\",\"sysdba\":false) and you'll be prompted for its password."
       }
     },
     {

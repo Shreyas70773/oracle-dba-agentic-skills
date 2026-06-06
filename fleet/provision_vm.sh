@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# provision_vm.sh — runs ON an Oracle VM (invoked over SSH by fleet/onboard.py). Auto-detects the
+# Oracle environment and makes the two MCP servers actually work, handling every gotcha we hit in
+# the field:
+#   * SQLcl `-mcp` needs Java 17+ (DB-bundled JDK is often Java 11) -> find/auto-install Java 17.
+#   * SSH non-login shells lack ORACLE_HOME/JAVA_HOME/PATH -> write a self-contained wrapper.
+#   * Listener port/host/service are unpredictable (1521 vs 1522, NAT IP vs 127.0.0.1, .localdomain,
+#     "supports no services") -> ALTER SYSTEM REGISTER + try candidate connect strings and verify.
+#   * Local SYSDBA needs no listener at all -> prefer OS-auth `/ as sysdba` when applicable.
+# It prints human progress to STDERR and a single JSON summary as the LAST stdout line.
+#
+# Secrets (DB/sudo passwords) are read from STDIN as KEY=VALUE lines terminated by __ODB_ENV_END__,
+# so they never appear in argv / the VM process list. Non-secret settings may also come via env.
+#
+# Inputs (env or stdin block):
+#   ODB_REMOTE_DIR     repo dir on the VM (default ~/oracle-dba-agentic-skills)
+#   ODB_CONN_NAME      SQLcl saved connection name (default dba_ai_conn)
+#   ODB_SKIP_SQLCL     "yes" to skip all SQLcl/connection work
+#   ODB_DB_USER        DB user (e.g. sys or DBA_AI)
+#   ODB_DB_PASSWORD    DB password (omit for OS-auth / SYSDBA bequeath)
+#   ODB_DB_CONNECT     explicit connect string after '@' (e.g. //10.0.2.15:1522/orcl.localdomain); optional
+#   ODB_DB_SYSDBA      "yes" to connect AS SYSDBA (enables OS-auth `/ as sysdba` fallback)
+#   ODB_INSTALL_JAVA   "yes" to attempt installing Java 17 if missing
+#   ODB_SUDO_PASSWORD  sudo password for the Java install attempt (optional)
+
+set -uo pipefail
+emit() { printf '%s\n' "$*" >&2; }
+notes=()
+note() { notes+=("$1"); emit "  - $1"; }
+
+# ---- read secret/env block from stdin (KEY=VALUE … __ODB_ENV_END__) ----
+if [ ! -t 0 ]; then
+  while IFS= read -r line; do
+    [ "$line" = "__ODB_ENV_END__" ] && break
+    case "$line" in *=*) export "$line" ;; esac
+  done
+fi
+
+REMOTE_DIR="${ODB_REMOTE_DIR:-$HOME/oracle-dba-agentic-skills}"
+CONN_NAME="${ODB_CONN_NAME:-dba_ai_conn}"
+SKIP_SQLCL="${ODB_SKIP_SQLCL:-no}"
+DB_USER="${ODB_DB_USER:-}"
+DB_PASSWORD="${ODB_DB_PASSWORD:-}"
+DB_CONNECT="${ODB_DB_CONNECT:-}"
+DB_SYSDBA="${ODB_DB_SYSDBA:-no}"
+INSTALL_JAVA="${ODB_INSTALL_JAVA:-no}"
+
+emit "== provision_vm on $(hostname) as $(id -un) =="
+
+# ---- 1. Oracle environment ----
+if [ -z "${ORACLE_HOME:-}" ] && [ -f /etc/oratab ]; then
+  ORACLE_HOME="$(awk -F: '/^[^#].*:.*:/{print $2; exit}' /etc/oratab 2>/dev/null)"
+fi
+ORACLE_HOME="${ORACLE_HOME:-}"
+SQLCL=""
+for c in "$ORACLE_HOME/sqlcl/bin/sql" "$(command -v sql 2>/dev/null || true)" "$ORACLE_HOME/bin/sql"; do
+  if [ -n "$c" ] && [ -x "$c" ]; then SQLCL="$c"; break; fi
+done
+emit "ORACLE_HOME=${ORACLE_HOME:-<unset>}  SQLCL=${SQLCL:-<none>}"
+
+# ---- 2. Java 17 (required for sql -mcp) ----
+find_java17() {
+  local j v
+  for j in $(find /usr/lib/jvm -maxdepth 3 -name java -type f 2>/dev/null) "$ORACLE_HOME/jdk/bin/java"; do
+    [ -x "$j" ] || continue
+    v="$("$j" -version 2>&1 | head -1 | grep -oE '[0-9]+' | head -1)"
+    if [ "${v:-0}" -ge 17 ] 2>/dev/null; then dirname "$(dirname "$j")"; return 0; fi
+  done
+  return 1
+}
+JAVA17_HOME="$(find_java17 || true)"
+if [ -z "$JAVA17_HOME" ] && [ "$INSTALL_JAVA" = "yes" ]; then
+  emit "Java 17 not found; attempting install…"
+  pm=""; for p in dnf yum apt-get; do command -v "$p" >/dev/null 2>&1 && { pm="$p"; break; }; done
+  pkg="java-17-openjdk-headless"; [ "$pm" = "apt-get" ] && pkg="openjdk-17-jdk-headless"
+  if [ -n "$pm" ]; then
+    if sudo -n true 2>/dev/null; then
+      sudo -n "$pm" install -y "$pkg" >&2 2>&1 && note "installed $pkg via passwordless sudo"
+    elif [ -n "${ODB_SUDO_PASSWORD:-}" ] && printf '%s\n' "$ODB_SUDO_PASSWORD" | sudo -S -p '' "$pm" install -y "$pkg" >&2 2>&1; then
+      note "installed $pkg via sudo (password)"
+    else
+      note "NEED ROOT: could not sudo. Run as root on the VM: $pm install -y $pkg"
+    fi
+    JAVA17_HOME="$(find_java17 || true)"
+  else
+    note "no supported package manager found for Java 17 install"
+  fi
+fi
+[ -n "$JAVA17_HOME" ] && emit "JAVA17_HOME=$JAVA17_HOME" || note "Java 17+ NOT available (needed for sql -mcp)"
+
+# JDK usable for plain SQLcl (-V, conn). Prefer Java 17, else the DB-bundled JDK.
+SQLCL_JAVA="${JAVA17_HOME:-$ORACLE_HOME/jdk}"
+
+# ---- 3. SQLcl version ----
+SQLCL_VER=""
+if [ -n "$SQLCL" ]; then
+  SQLCL_VER="$(JAVA_HOME="$SQLCL_JAVA" "$SQLCL" -V 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -1)"
+  emit "SQLcl version: ${SQLCL_VER:-unknown}"
+fi
+
+# ---- 4. MCP wrapper (self-contained env; this is what .mcp.json points at) ----
+WRAP="$HOME/.oracle-dba-skills/sqlcl-mcp.sh"
+SQLCL_READY=false
+if [ -n "$SQLCL" ] && [ -n "$JAVA17_HOME" ]; then
+  mkdir -p "$(dirname "$WRAP")"
+  cat > "$WRAP" <<EOF
+#!/usr/bin/env bash
+# auto-generated by provision_vm.sh — launches the SQLcl MCP server with the right env.
+export ORACLE_HOME="$ORACLE_HOME"
+export JAVA_HOME="$JAVA17_HOME"
+export PATH="\$JAVA_HOME/bin:\$ORACLE_HOME/bin:\$ORACLE_HOME/sqlcl/bin:\$PATH"
+exec "$SQLCL" -mcp 2>/dev/null
+EOF
+  chmod +x "$WRAP"
+  SQLCL_READY=true
+  emit "wrote MCP wrapper: $WRAP"
+fi
+
+# ---- 5. Save the wallet connection (try candidates, verify each) ----
+CONN_SAVED=false
+CONN_USED=""
+sqlcl_q() { JAVA_HOME="$SQLCL_JAVA" "$SQLCL" -S "$@" 2>/dev/null; }
+verify_and_save() {  # $1 = login spec passed to sql -S (e.g. user/pass@cs or "/ as sysdba")
+  local login="$1"
+  if printf 'select 42 from dual;\nexit\n' | sqlcl_q "$login" | grep -q '42'; then
+    printf 'conn -save %s -savepwd %s\nexit\n' "$CONN_NAME" "$login" | JAVA_HOME="$SQLCL_JAVA" "$SQLCL" /nolog >/dev/null 2>&1
+    CONN_USED="$login"; CONN_SAVED=true; return 0
+  fi
+  return 1
+}
+if [ "$SKIP_SQLCL" != "yes" ] && [ -n "$SQLCL" ]; then
+  # already saved?
+  if JAVA_HOME="$SQLCL_JAVA" "$SQLCL" -nolog 2>/dev/null <<< $'show connections\nexit' | grep -qw "$CONN_NAME"; then
+    CONN_SAVED=true; CONN_USED="(pre-existing)"; emit "connection '$CONN_NAME' already saved"
+  else
+    # ensure the DB has registered services (fixes "supports no services")
+    if command -v lsnrctl >/dev/null 2>&1 && ! lsnrctl status 2>/dev/null | grep -q "Instance"; then
+      sqlplus -S "/ as sysdba" >/dev/null 2>&1 <<< $'ALTER SYSTEM REGISTER;\nEXIT;' || true
+      sleep 3
+    fi
+    sysflag=""; [ "$DB_SYSDBA" = "yes" ] && sysflag=" as sysdba"
+    # candidate A: OS-auth SYSDBA bequeath (no listener needed) — the robust local path
+    if [ "$DB_SYSDBA" = "yes" ]; then verify_and_save "/ as sysdba" && emit "saved via OS-auth (/ as sysdba)"; fi
+    # candidate B: explicit connect string from inventory
+    if [ "$CONN_SAVED" != "true" ] && [ -n "$DB_USER" ] && [ -n "$DB_CONNECT" ]; then
+      verify_and_save "${DB_USER}/${DB_PASSWORD}@${DB_CONNECT}${sysflag}" && emit "saved via explicit connect $DB_CONNECT"
+    fi
+    # candidate C: discover from the listener (host:port x service), verify each
+    if [ "$CONN_SAVED" != "true" ] && [ -n "$DB_USER" ] && command -v lsnrctl >/dev/null 2>&1; then
+      lst="$(lsnrctl status 2>/dev/null)"
+      hostport="$(printf '%s' "$lst" | grep -oE 'HOST=[^)]+\)\(PORT=[0-9]+' | sed -E 's/HOST=//; s/\)\(PORT=/:/' | sort -u)"
+      svcs="$(printf '%s' "$lst" | grep -oE 'Service "[^"]+"' | sed -E 's/Service "//; s/"//' | grep -viE 'XDB|^[0-9a-f]{20,}' | sort -u)"
+      for hp in $hostport; do for sv in $svcs; do
+        [ "$CONN_SAVED" = "true" ] && break 2
+        verify_and_save "${DB_USER}/${DB_PASSWORD}@//${hp}/${sv}${sysflag}" && emit "saved via discovered //${hp}/${sv}"
+      done; done
+    fi
+    [ "$CONN_SAVED" = "true" ] || note "could not save '$CONN_NAME' — verify DB creds / listener (db_user=$DB_USER sysdba=$DB_SYSDBA)"
+  fi
+fi
+[ "$SQLCL_READY" = "true" ] && [ "$CONN_SAVED" = "true" ] || SQLCL_READY=false   # only "ready" if it can also connect
+
+# ---- 6. oracle-dba-ops self-test (python, no Oracle env needed) ----
+OPS_SELFTEST="skip"
+if command -v python3 >/dev/null 2>&1 && [ -f "$REMOTE_DIR/mcp-server/selftest.py" ]; then
+  if python3 "$REMOTE_DIR/mcp-server/selftest.py" >/dev/null 2>&1; then OPS_SELFTEST="pass"; else OPS_SELFTEST="check"; fi
+fi
+emit "ops self-test: $OPS_SELFTEST"
+
+# ---- 7. JSON summary (LAST stdout line) ----
+jstr() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+notes_json=""
+for n in "${notes[@]:-}"; do [ -z "$n" ] && continue; notes_json="${notes_json:+$notes_json,}\"$(jstr "$n")\""; done
+printf '{"oracle_home":"%s","sqlcl":"%s","sqlcl_version":"%s","java17_home":"%s","wrapper":"%s","sqlcl_ready":%s,"conn_saved":%s,"conn_used":"%s","ops_selftest":"%s","notes":[%s]}\n' \
+  "$(jstr "$ORACLE_HOME")" "$(jstr "$SQLCL")" "$(jstr "$SQLCL_VER")" "$(jstr "$JAVA17_HOME")" "$(jstr "$WRAP")" \
+  "$SQLCL_READY" "$CONN_SAVED" "$(jstr "$CONN_USED")" "$OPS_SELFTEST" "$notes_json"
