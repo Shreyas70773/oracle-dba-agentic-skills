@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Performance Tuning & Diagnostics : Windows Task Scheduler defs
+  =============================================================================
+  Schedulable T1 (observe, read-only) and T2 (reversible, dry-run-default) jobs
+  ONLY. NOTHING here changes an execution plan, an optimizer/instance parameter,
+  memory sizing, or object structure - all of that is TIER 3, lives in
+  references\runbooks.md, and is human-driven (Require-ApprovalToken). Killing a
+  session is operator-decided (needs a specific SID/SERIAL#) and is intentionally
+  NOT scheduled. T2 jobs require -Execute (dry-run is the default).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope. Secrets come from the wallet only -
+  never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt.
+
+  schtasks /Create /TN "OracleDBA\Perf\Triage" /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\checks\perf_triage.ps1 -MaxTbsPct 90 -BlockWarnSecs 30"
+  schtasks /Create /TN "OracleDBA\Perf\Blockers" /SC HOURLY /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -Command \"sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\sql\blockers.sql\""
+  schtasks /Create /TN "OracleDBA\Perf\TopSQL"   /SC HOURLY /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -Command \"sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\sql\top_sql.sql\""
+  schtasks /Create /TN "OracleDBA\Perf\Waits"    /SC DAILY /ST 07:20 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\perf_diag.ps1 waits -Minutes 60 -TopN 15"
+  schtasks /Create /TN "OracleDBA\Perf\Parallel" /SC DAILY /ST 07:25 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\perf_diag.ps1 parallel"
+  schtasks /Create /TN "OracleDBA\Perf\FixedDictStats" /SC MONTHLY /D 1 /ST 02:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\gather_fixed_dict_stats.ps1 -Kind BOTH -Execute"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block
+  to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Perf\Triage" /XML perf-triage.xml /RU <svc-account> /RP *
+  The first <Task> element below (Triage) is ready to import as-is; the rest are
+  provided as commented templates - copy one out to its own file to use it.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-performance-tuning-diagnostics</Author>
+    <Description>T1 read-only performance triage snapshot every 15 minutes (instance state, blockers, top waits/SQL, tablespace pressure). Surfaces findings to the log; never acts. Uses the SQLcl saved connection dba_ai_conn (wallet).</Description>
+    <URI>\OracleDBA\Perf\Triage</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT15M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\checks\perf_triage.ps1" -MaxTbsPct 90 -BlockWarnSecs 30</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Blockers  (T1 read-only, hourly)
+    Command:   powershell.exe
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -Command "sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\sql\blockers.sql"
+    Trigger:   <CalendarTrigger><Repetition><Interval>PT1H</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
+
+  TopSQL  (T1 read-only, hourly @ :05)
+    Command:   powershell.exe
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -Command "sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\sql\top_sql.sql"
+    Trigger:   hourly @ :05
+
+  Waits  (T1 read-only, daily 07:20)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\perf_diag.ps1" waits -Minutes 60 -TopN 15
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:20
+
+  Parallel  (T1 read-only, daily 07:25)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\perf_diag.ps1" parallel
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:25
+
+  FixedDictStats  (T2, monthly day 1 @ 02:00 - requires -Execute)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\gather_fixed_dict_stats.ps1" -Kind BOTH -Execute
+    Trigger:   ScheduleByMonth DaysOfMonth 1 @ 02:00
+
+  GatherStats  (OPTIONAL T2, weekly Sun 03:00 - only for a schema the autotask skips; edit -Owner; requires -Execute)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\performance-tuning-diagnostics\scripts\gather_stats.ps1" -Scope SCHEMA -Owner SALES -Execute
+    Trigger:   ScheduleByWeek Sunday @ 03:00
+
+  =============================================================================
+  NOT scheduled (operator-decided or TIER 3, human-driven only):
+    kill_session, baseline_manage, sql_tuning_advisor run, spa_run,
+    autotask_stats_set (all T2, on demand); AWR/ADDM/ASH reports (T1, on demand);
+    and ALL T3 remediation (apply profile/index/baseline, baseline DROP, wait/
+    latch/memory/optimizer-param/histogram/parallel changes, Database Replay,
+    partitioning DDL) -> references\runbooks.md (Require-ApprovalToken).
+  =============================================================================
+-->

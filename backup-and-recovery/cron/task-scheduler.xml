@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Backup & Recovery : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs a restore/recover - all recovery is TIER 3, lives in
+  references\runbooks.md, and is human-driven (Require-ApprovalToken). Never
+  schedule a recovery action. T2 jobs require --execute (dry-run is default).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn (and RMAN/Data Pump wallet aliases) is in scope.
+  Secrets come from the wallet only - never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. PS = full path to the .ps1 under ODB_HOME\scripts.
+
+  schtasks /Create /TN "OracleDBA\Backup\RMAN-Configure" /SC WEEKLY /D SUN /ST 00:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\configure_rman.ps1 --execute"
+  schtasks /Create /TN "OracleDBA\Backup\RMAN-Full"      /SC WEEKLY /D SUN /ST 01:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\rman_full_backup.ps1 --execute"
+  schtasks /Create /TN "OracleDBA\Backup\RMAN-Incr-L1"   /SC WEEKLY /D MON,TUE,WED,THU,FRI,SAT /ST 01:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\rman_incremental_backup.ps1 --execute --level 1"
+  schtasks /Create /TN "OracleDBA\Backup\RMAN-Arch"      /SC MINUTE /MO 30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\rman_archivelog_backup.ps1 --execute --delete-input"
+  schtasks /Create /TN "OracleDBA\Backup\Catalog-Resync" /SC DAILY  /ST 06:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\catalog_maintenance.ps1 -Action resync -Execute"
+  schtasks /Create /TN "OracleDBA\Backup\BackupStatus"   /SC DAILY  /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\checks\check_backup_status.ps1 -MaxDbAgeHours 26 -MaxArchAgeHours 4"
+  schtasks /Create /TN "OracleDBA\Backup\Crosscheck-Prune" /SC WEEKLY /D SUN /ST 05:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\crosscheck_delete.ps1 -Scope both -Device all -Execute"
+  schtasks /Create /TN "OracleDBA\Backup\Validate-Backup" /SC WEEKLY /D SAT /ST 03:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\validate_backup.ps1 -Mode database -CheckLogical -Execute"
+  schtasks /Create /TN "OracleDBA\Backup\Datapump-Export-Nightly" /SC DAILY /ST 01:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\datapump_export.ps1 -Directory DATA_PUMP_DIR -Mode schemas -Schemas HR,SALES -Compression METADATA_ONLY -FlashbackTime now --execute"
+  schtasks /Create /TN "OracleDBA\Backup\Datapump-Export-WeeklyFull" /SC WEEKLY /D SUN /ST 02:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\datapump_export.ps1 -Directory DATA_PUMP_DIR -Mode full -Parallel 4 -Compression METADATA_ONLY --execute"
+  schtasks /Create /TN "OracleDBA\Backup\RestorePoint-List" /SC DAILY /ST 06:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\restore_point.ps1 list"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block
+  below to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Backup\RMAN-Full" /XML rman-full.xml /RU <svc-account> /RP *
+  The first <Task> element below (RMAN-Full) is ready to import as-is; the rest
+  are provided as commented templates - copy one out to its own file to use it.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-backup-and-recovery</Author>
+    <Description>T2 weekly RMAN full (level-0) backup + archivelog + controlfile autobackup. Dry-run is default; --execute required. Add --standby on Data Guard to offload to the physical standby.</Description>
+    <URI>\OracleDBA\Backup\RMAN-Full</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-04T01:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><Sunday /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT8H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\rman_full_backup.ps1" --execute</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  RMAN-Configure  (T2, weekly Sun 00:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\configure_rman.ps1" --execute
+    Trigger:   ScheduleByWeek Sunday @ 2026-01-04T00:30:00
+
+  RMAN-Incr-L1  (T2, nightly Mon-Sat 01:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\rman_incremental_backup.ps1" --execute --level 1
+    Trigger:   ScheduleByWeek <Monday/><Tuesday/><Wednesday/><Thursday/><Friday/><Saturday/> @ 01:00
+
+  RMAN-Arch  (T2, every 30 min)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\rman_archivelog_backup.ps1" --execute --delete-input
+    Trigger:   <TimeTrigger><Repetition><Interval>PT30M</Interval></Repetition><StartBoundary>2026-01-04T00:00:00</StartBoundary></TimeTrigger>
+
+  Catalog-Resync  (T2, daily 06:15 - only if a recovery catalog / ODB_RMAN_CATALOG is configured)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\catalog_maintenance.ps1" -Action resync -Execute
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:15
+
+  BackupStatus  (T1 read-only, daily 07:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\checks\check_backup_status.ps1" -MaxDbAgeHours 26 -MaxArchAgeHours 4
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:00
+
+  Crosscheck-Prune  (T2, weekly Sun 05:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\crosscheck_delete.ps1" -Scope both -Device all -Execute
+    Trigger:   ScheduleByWeek Sunday @ 05:30
+
+  Validate-Backup  (T2, weekly Sat 03:00 - I/O heavy, non-destructive)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\validate_backup.ps1" -Mode database -CheckLogical -Execute
+    Trigger:   ScheduleByWeek Saturday @ 03:00
+
+  Datapump-Export-Nightly  (T2, daily 01:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\datapump_export.ps1" -Directory DATA_PUMP_DIR -Mode schemas -Schemas HR,SALES -Compression METADATA_ONLY -FlashbackTime now --execute
+    Trigger:   ScheduleByDay DaysInterval 1 @ 01:30
+
+  Datapump-Export-WeeklyFull  (T2, weekly Sun 02:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\datapump_export.ps1" -Directory DATA_PUMP_DIR -Mode full -Parallel 4 -Compression METADATA_ONLY --execute
+    Trigger:   ScheduleByWeek Sunday @ 02:00
+
+  RestorePoint-List  (T1 read-only, daily 06:15)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\backup-and-recovery\scripts\restore_point.ps1" list
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:15
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): PITR, table/media/block recovery,
+  TSPITR, DR restore, cross-platform CONVERT, DELETE FORCE, CREATE/DROP CATALOG.
+  See references\runbooks.md. Only the read-only RESTORE...VALIDATE/PREVIEW part
+  of a DR drill is safe to schedule (covered by Validate-Backup above).
+  =============================================================================
+-->

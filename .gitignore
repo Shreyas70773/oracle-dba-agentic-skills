@@ -1,0 +1,24 @@
+# --- secrets / connection stores — NEVER commit ---
+.dbtools/
+**/wallet/
+*.sso
+*.p12
+*.jks
+*.ora.local
+
+# --- runtime logs / state ---
+*.log
+logs/
+oracle-dba/logs/
+
+# --- python ---
+**/__pycache__/
+*.pyc
+*.pyo
+
+# --- os / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

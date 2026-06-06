@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Cloud / Autonomous (OCI) : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here provisions/migrates/scales-down/terminates - those are TIER 3
+  (references\runbooks.md, human-driven, Require-ApprovalToken) or one-shot T2
+  provisioning that is NOT a recurring job. T2 jobs require --execute (dry-run is
+  the default).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope, AND whose OCI CLI auth is configured
+  (%USERPROFILE%\.oci\config or instance principal). Secrets come from the wallet /
+  OCI Vault only - never put credentials in this file. Set the ODB_ADB_OCID env var
+  for the service account so the monitoring/config tasks reach the OCI control plane.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. Replace the OCID with your ADB OCID.
+
+  schtasks /Create /TN "OracleDBA\CloudOCI\ADB-Health"       /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\checks\check_adb_health.ps1 -AdbOcid ocid1.autonomousdatabase.oc1..xxxx"
+  schtasks /Create /TN "OracleDBA\CloudOCI\Patch-Status"     /SC DAILY  /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\checks\check_patch_status.ps1 -AdbOcid ocid1.autonomousdatabase.oc1..xxxx"
+  schtasks /Create /TN "OracleDBA\CloudOCI\Backup-Cfg-Drift" /SC WEEKLY /D SUN /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\configure_cloud_backup.ps1 -Target adb -AdbOcid ocid1.autonomousdatabase.oc1..xxxx -RetentionDays 30 --execute"
+  schtasks /Create /TN "OracleDBA\CloudOCI\Autoscale-Drift"  /SC WEEKLY /D SUN /ST 06:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\configure_autoscaling.ps1 -AdbOcid ocid1.autonomousdatabase.oc1..xxxx -Compute true --execute"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. The first <Task> below (ADB-Health)
+  is ready to import as-is; the rest are commented templates - copy one out to its
+  own .xml and import with:
+      schtasks /Create /TN "OracleDBA\CloudOCI\ADB-Health" /XML adb-health.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-cloud-autonomous-oci</Author>
+    <Description>T1 read-only Autonomous DB health monitoring (in-DB via dba_ai_conn + OCI control-plane lifecycle/auto-scaling state). Read-only; never mutates. Set -AdbOcid to your ADB OCID.</Description>
+    <URI>\OracleDBA\CloudOCI\ADB-Health</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT15M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\checks\check_adb_health.ps1" -AdbOcid ocid1.autonomousdatabase.oc1..xxxx</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file)
+  Only the Description + Trigger + Arguments change; the RegistrationInfo /
+  Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Patch-Status  (T1 read-only, daily 07:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\checks\check_patch_status.ps1" -AdbOcid ocid1.autonomousdatabase.oc1..xxxx
+    Trigger:   <CalendarTrigger><StartBoundary>2026-01-01T07:00:00</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
+
+  Backup-Cfg-Drift  (T2 reversible, weekly Sun 06:30 - re-asserts ADB backup retention; idempotent)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\configure_cloud_backup.ps1" -Target adb -AdbOcid ocid1.autonomousdatabase.oc1..xxxx -RetentionDays 30 --execute
+    Trigger:   <CalendarTrigger><StartBoundary>2026-01-04T06:30:00</StartBoundary><ScheduleByWeek><DaysOfWeek><Sunday /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek></CalendarTrigger>
+
+  Autoscale-Drift  (T2 reversible, weekly Sun 06:45 - re-asserts compute auto-scaling; idempotent)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\cloud-autonomous-oci\scripts\configure_autoscaling.ps1" -AdbOcid ocid1.autonomousdatabase.oc1..xxxx -Compute true --execute
+    Trigger:   <CalendarTrigger><StartBoundary>2026-01-04T06:45:00</StartBoundary><ScheduleByWeek><DaysOfWeek><Sunday /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek></CalendarTrigger>
+
+  =============================================================================
+  NOT scheduled (one-shot T2 or TIER 3, human-driven): ADB/Base DB provisioning
+  (provision_autonomous_db / provision_base_db - run on demand, not periodically),
+  IAM policy create/update (driven by a policy-as-code change, not a timer), and
+  ALL of references\runbooks.md (ExaCC management, cloud migration ZDM/DMS, IAM
+  policy removal, resource termination) - those require an approval token.
+  =============================================================================
+-->

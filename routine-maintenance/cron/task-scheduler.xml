@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Routine Maintenance : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs a structural change - partition DROP/SPLIT/MERGE/EXCHANGE,
+  index DROP/UNUSABLE/partition-rebuild, and segment reorg are TIER 3, live in
+  references\runbooks.md, and are human-driven (Require-ApprovalToken). Never
+  schedule a structural action. T2 jobs require --execute (dry-run is default).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope (and whose adrci sees the ADR homes).
+  Run AWR/audit/stats purges on the PRIMARY only. Secrets come from the wallet
+  only - never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. The .ps1 files live under ODB_HOME\scripts.
+
+  schtasks /Create /TN "OracleDBA\RoutineMaint\HealthCheck"     /SC DAILY  /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\checks\health_check.ps1"
+  schtasks /Create /TN "OracleDBA\RoutineMaint\Recompile"       /SC DAILY  /ST 05:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\recompile_invalid.ps1 --execute"
+  schtasks /Create /TN "OracleDBA\RoutineMaint\AdrPurge"        /SC WEEKLY /D SUN /ST 03:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\purge_trace_logs.ps1 -TraceAgeDays 30 -AlertAgeDays 90 --execute"
+  schtasks /Create /TN "OracleDBA\RoutineMaint\RecyclebinPurge" /SC WEEKLY /D SUN /ST 03:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\purge_recyclebin.ps1 -Scope user --execute"
+  schtasks /Create /TN "OracleDBA\RoutineMaint\StatsHistPurge"  /SC WEEKLY /D SUN /ST 03:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\stats_history_purge.ps1 -Action purge -RetentionDays 31 --execute"
+  schtasks /Create /TN "OracleDBA\RoutineMaint\AuditPurge"      /SC MONTHLY /D 1 /ST 04:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\audit_trail_purge.ps1 -RetentionDays 90 -TrailType AUDIT_TRAIL_UNIFIED --execute"
+
+  EXAMPLES (enable per object as needed):
+  schtasks /Create /TN "OracleDBA\RoutineMaint\MViewRefresh-SALES" /SC DAILY /ST 02:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\mview_refresh.ps1 -Owner APP -Name SALES_MV -Method ? --execute"
+  schtasks /Create /TN "OracleDBA\RoutineMaint\Partition-SALES"    /SC MONTHLY /D 25 /ST 01:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\partition_maintenance.ps1 -Owner APP -Table SALES -Name P_NEXT -HighValue \"TO_DATE('2026-08-01','YYYY-MM-DD')\" --execute"
+
+  NOTE: index coalesce/rebuild and sequence-cache tuning are targeted, ad-hoc T2
+  tasks (per named object) and are intentionally NOT scheduled. Run on demand via
+  index_maintenance.ps1 / sequence_maintenance.ps1.
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block to
+  its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\RoutineMaint\HealthCheck" /XML health-check.xml /RU <svc-account> /RP *
+  The first <Task> element below (HealthCheck) is ready to import as-is; the rest
+  are provided as commented templates - copy one out to its own file to use it.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-routine-maintenance</Author>
+    <Description>T1 read-only daily health-check report (instance/DB status, tablespace pressure, invalid objects, recyclebin, outstanding alerts, Data Guard lag). Read-only; no --execute. Safe on a standby.</Description>
+    <URI>\OracleDBA\RoutineMaint\HealthCheck</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-02T07:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\checks\health_check.ps1"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Recompile  (T2, daily 05:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\recompile_invalid.ps1" --execute
+    Trigger:   ScheduleByDay DaysInterval 1 @ 2026-01-02T05:30:00
+
+  AdrPurge  (T2 host op, weekly Sun 03:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\purge_trace_logs.ps1" -TraceAgeDays 30 -AlertAgeDays 90 --execute
+    Trigger:   ScheduleByWeek Sunday @ 03:00
+
+  RecyclebinPurge  (T2, weekly Sun 03:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\purge_recyclebin.ps1" -Scope user --execute
+    Trigger:   ScheduleByWeek Sunday @ 03:30
+
+  StatsHistPurge  (T2, PRIMARY only, weekly Sun 03:45)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\stats_history_purge.ps1" -Action purge -RetentionDays 31 --execute
+    Trigger:   ScheduleByWeek Sunday @ 03:45
+
+  AuditPurge  (T2, PRIMARY only, monthly day 1 04:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\audit_trail_purge.ps1" -RetentionDays 90 -TrailType AUDIT_TRAIL_UNIFIED --execute
+    Trigger:   ScheduleByMonth DaysOfMonth 1 @ 04:00
+
+  MViewRefresh  (T2, daily 02:15 - one task per MV)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\mview_refresh.ps1" -Owner APP -Name SALES_MV -Method ? --execute
+    Trigger:   ScheduleByDay DaysInterval 1 @ 02:15
+
+  PartitionPreCreate  (T2 ADD only, monthly day 25 01:00 - one task per table)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\routine-maintenance\scripts\partition_maintenance.ps1" -Owner APP -Table SALES -Name P_NEXT -HighValue "TO_DATE('2026-08-01','YYYY-MM-DD')" --execute
+    Trigger:   ScheduleByMonth DaysOfMonth 25 @ 01:00
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): partition DROP/SPLIT/MERGE/EXCHANGE,
+  index DROP/UNUSABLE/partition-rebuild, segment/table reorg & shrink.
+  See references\runbooks.md (Require-ApprovalToken).
+  =============================================================================
+-->

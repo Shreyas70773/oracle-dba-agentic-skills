@@ -1,0 +1,60 @@
+# =============================================================================
+# full.rman - RMAN level-0-equivalent FULL database backup (datafiles + archived
+#             redo + control/spfile autobackup), backed by persistent CONFIGURE
+#             settings (see configure.rman). Invoked by rman_full_backup.sh/.ps1.
+#
+# TIER: T2 | REVERSIBLE | a backup creates new backupsets; it changes nothing in
+#                         the live database. Safe to re-run (idempotency is
+#                         enforced by the calling script, not here).
+#
+# CONNECTION: the wrapper script connects RMAN to the target (and recovery
+#             catalog, if configured) using wallet/external-password-store
+#             credentials. NO plaintext credentials appear in this file.
+#
+# 19c & 23ai: this command set is valid on both Enterprise Edition releases.
+#             Compression / encryption are driven by CONFIGURE (configure.rman)
+#             so this file stays version-neutral. See references/version-notes.md.
+#
+# Data Guard: when run on a physical standby (offloaded backup), the same file
+#             works unchanged; the wrapper selects the standby target.
+# =============================================================================
+
+# Show the configuration actually in effect for this run (audit trail).
+SHOW ALL;
+
+# Surface anything already broken before we spend time backing up.
+# NOTE: LIST FAILURE is a Data Recovery Advisor (DRA) feature. DRA is single-
+# instance-PRIMARY only — it is NOT supported against a Data Guard physical standby
+# (and is informational/advisory here, never gating the backup). The wrapper
+# COMMENTS OUT the line below when run with --standby so an offloaded standby backup
+# is never failed by an advisory command. See references/version-notes.md.
+# >>> BEGIN DRA-LINE (commented by the wrapper when targeting a standby) >>>
+LIST FAILURE ALL;
+# <<< END DRA-LINE <<<
+
+RUN {
+  # AS BACKUP SET honours CONFIGURE COMPRESSION; channels/parallelism/encryption
+  # are all taken from the persistent configuration applied by configure.rman.
+  # PLUS ARCHIVELOG => a self-consistent, recoverable backup in one shot.
+  BACKUP
+    AS BACKUP SET
+    INCREMENTAL LEVEL 0
+    DATABASE
+    TAG 'ODB_FULL'
+    PLUS ARCHIVELOG
+      TAG 'ODB_FULL_ARCH'
+      NOT BACKED UP;
+
+  # Control file + spfile autobackup is configured ON; force one now so the
+  # backup is independently restorable even if the catalog is lost.
+  BACKUP CURRENT CONTROLFILE;
+}
+
+# Verify every piece produced by THIS run is physically readable.
+RESTORE DATABASE VALIDATE;
+RESTORE CONTROLFILE VALIDATE;
+
+# Operator-visible summary; the wrapper parses these for the postcheck.
+LIST BACKUP OF DATABASE SUMMARY;
+LIST BACKUP OF ARCHIVELOG ALL SUMMARY;
+REPORT NEED BACKUP;

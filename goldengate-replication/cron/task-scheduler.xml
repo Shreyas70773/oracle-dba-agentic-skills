@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  Windows Task Scheduler definitions for oracle-dba goldengate-replication.
+  Only TIER-1 OBSERVE jobs (read-only, safe to self-execute on a schedule) are
+  defined. They change nothing; severity travels in metrics/log lines.
+  T2 jobs default to dry-run and require explicit -Execute, so they are NOT
+  scheduled to fire automatically (an operator may add one after reviewing
+  retention). T3 is never scheduled (runbook-only + approval token).
+
+  This file documents multiple tasks; import each <Task> separately, e.g.:
+    schtasks /Create /TN "OracleDBA\GG-ProcessMonitor" /XML <thisfile>
+  Adjust the script root in <Arguments> to your install path. Each task runs the
+  behaviour-equivalent .ps1 wrapper, which authenticates via the GG credential
+  store (USERIDALIAS / wallet) and the SQLcl saved connection dba_ai_conn.
+-->
+<!-- ===================================================================== -->
+<!-- T1 OBSERVE: process status (Extract/Replicat/path) every 5 minutes    -->
+<!-- ===================================================================== -->
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>oracle-dba goldengate-replication: read-only Extract/Replicat process status (T1 OBSERVE).</Description>
+    <URI>\OracleDBA\GG-ProcessMonitor</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-NN-ORACLE-SERVICE</UserId>
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\.claude\skills\oracle-dba\goldengate-replication\scripts\process_monitor.ps1"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!-- ===================================================================== -->
+<!-- T1 OBSERVE: replication lag every 5 minutes (warn 60s / crit 300s)    -->
+<!-- ===================================================================== -->
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>oracle-dba goldengate-replication: read-only end-to-end replication lag (T1 OBSERVE).</Description>
+    <URI>\OracleDBA\GG-LagMonitor</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-NN-ORACLE-SERVICE</UserId>
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\.claude\skills\oracle-dba\goldengate-replication\scripts\lag_monitor.ps1" -Warn 60 -Crit 300</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!-- ===================================================================== -->
+<!-- T1 OBSERVE: heartbeat freshness every 5 minutes (stale > 120s)        -->
+<!-- ===================================================================== -->
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>oracle-dba goldengate-replication: read-only heartbeat-table freshness (T1 OBSERVE).</Description>
+    <URI>\OracleDBA\GG-HeartbeatMonitor</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-NN-ORACLE-SERVICE</UserId>
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\.claude\skills\oracle-dba\goldengate-replication\scripts\heartbeat_monitor.ps1" -Stale 120</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!-- ===================================================================== -->
+<!-- T1 OBSERVE: logical-replication triage bundle, hourly (read-only)     -->
+<!-- ===================================================================== -->
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>oracle-dba goldengate-replication: read-only logical-replication triage collector (T1 OBSERVE).</Description>
+    <URI>\OracleDBA\GG-LogicalReplHealthcheck</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-01T00:17:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+      <Repetition>
+        <Interval>PT1H</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>S-1-5-NN-ORACLE-SERVICE</UserId>
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT15M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\.claude\skills\oracle-dba\goldengate-replication\scripts\logical_repl_healthcheck.ps1"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  NOT scheduled here (by policy):
+  - T2 process_control / trail_management / initial_load_config: dry-run default,
+    require explicit -Execute and an operator decision; trail purge can be added
+    manually (with -Execute and reviewed -TrailDir/-Prefix/-MinSeq) if desired.
+  - mview_refresh: ships Linux .sh only; on Windows run sql/mview_refresh.sql via
+    the wrapper contract on demand - not a scheduled host task.
+  - SQL-only T1 checks run via SQLcl MCP (dba_ai_conn), not Task Scheduler.
+  - T3 runbooks: never scheduled (approval-token gated, human-driven).
+-->

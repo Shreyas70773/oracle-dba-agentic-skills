@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  =============================================================================
+  Oracle DBA - Security, Encryption & Auditing : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs TDE setup, key rotation, network encryption, Data Redaction,
+  VPD, Database Vault, AVDF, or CVE patch APPLY - all of that is TIER 3, lives in
+  references\runbooks.md, and is human-driven (Require-ApprovalToken). Never schedule
+  a Tier-3 action. T2 jobs require the execute switch (dry-run is default).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl saved
+  connection dba_ai_conn is in scope. Secrets come from the wallet only - never put
+  credentials in this file.
+
+  =========================================================================
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  =========================================================================
+  Run from an elevated prompt. PS = full path to the .ps1 under ODB_HOME\scripts.
+
+  schtasks /Create /TN "OracleDBA\Security\AuditReport" /SC DAILY /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\audit_report.ps1 -Days 1 -MaxFailed 50"
+  schtasks /Create /TN "OracleDBA\Security\SecurityEvents" /SC MINUTE /MO 30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\security_event_review.ps1 -Days 1 -MaxFailedLogons 25"
+  schtasks /Create /TN "OracleDBA\Security\BaselineCheck" /SC WEEKLY /D MON /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\security_baseline_check.ps1 -MaxFail 3"
+  schtasks /Create /TN "OracleDBA\Security\SensitiveDiscovery" /SC WEEKLY /D MON /ST 05:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\sensitive_data_discovery.ps1"
+  schtasks /Create /TN "OracleDBA\Security\PrivAnalysisReport" /SC WEEKLY /D MON /ST 06:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\privilege_analysis_report.ps1 -Capture APP_LEAST_PRIV"
+  schtasks /Create /TN "OracleDBA\Security\EncryptionStatus" /SC DAILY /ST 06:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\encryption_status_check.ps1"
+  schtasks /Create /TN "OracleDBA\Security\CveAssess" /SC MONTHLY /D 1 /ST 08:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\cve_patch_assess.ps1"
+  schtasks /Create /TN "OracleDBA\Security\AuditPurge" /SC MONTHLY /D 1 /ST 02:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\purge_audit_trail.ps1 -BeforeDays 90 -Trail UNIFIED <execute-switch>"
+    NOTE: replace <execute-switch> with the literal flag formed by two dashes + the word execute, so the purge actually runs (omit it for a preview-only count).
+
+  =========================================================================
+  OPTION B - import a single task from XML
+  =========================================================================
+  Task Scheduler imports ONE Task element per file. Save each Task block to its
+  own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Security\AuditReport" /XML audit-report.xml /RU <svc-account> /RP *
+  The first <Task> element below (AuditReport) is ready to import as-is; the rest are
+  provided as commented templates - copy one out to its own file to use it.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-security-encryption-auditing</Author>
+    <Description>T1 daily audit report (read-only). Surfaces enabled policies, privileged actions, and failed-action counts via dba_ai_conn.</Description>
+    <URI>\OracleDBA\Security\AuditReport</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-05T07:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\audit_report.ps1" -Days 1 -MaxFailed 50</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  SecurityEvents  (T1 read-only, every 30 min)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\security_event_review.ps1" -Days 1 -MaxFailedLogons 25
+    Trigger:   <TimeTrigger><Repetition><Interval>PT30M</Interval></Repetition><StartBoundary>2026-01-05T00:00:00</StartBoundary></TimeTrigger>
+
+  BaselineCheck  (T1 read-only, weekly Mon 06:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\security_baseline_check.ps1" -MaxFail 3
+    Trigger:   ScheduleByWeek Monday @ 06:30
+
+  SensitiveDiscovery  (T1 read-only, weekly Mon 05:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\sensitive_data_discovery.ps1"
+    Trigger:   ScheduleByWeek Monday @ 05:00
+
+  PrivAnalysisReport  (T1 read-only, weekly Mon 06:15)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\privilege_analysis_report.ps1" -Capture APP_LEAST_PRIV
+    Trigger:   ScheduleByWeek Monday @ 06:15
+
+  EncryptionStatus  (T1 read-only, daily 06:45)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\encryption_status_check.ps1"
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:45
+
+  CveAssess  (T1 read-only, monthly day 1 @ 08:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\checks\cve_patch_assess.ps1"
+    Trigger:   ScheduleByMonth DaysOfMonth 1 @ 08:00
+
+  AuditPurge  (T2, monthly day 1 @ 02:00 - requires the execute switch)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\security-encryption-auditing\scripts\purge_audit_trail.ps1" -BeforeDays 90 -Trail UNIFIED <execute-switch>
+    (replace <execute-switch> with the literal two-dash execute flag; omit for preview-only)
+    Trigger:   ScheduleByMonth DaysOfMonth 1 @ 02:00
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): TDE setup, wallet/keystore management,
+  key rotation, network encryption, Data Redaction, VPD, Database Vault, AVDF, CVE
+  patch APPLY, custom audit-policy CREATE, REVOKE unused privileges, deep sensitive-data
+  discovery. See references\runbooks.md.
+  configure_unified_audit.ps1 / harden_baseline.ps1 / privilege_analysis.ps1 are T2 but
+  intentionally NOT timed - they are targeted, change-controlled actions run with the execute switch.
+  =============================================================================
+-->

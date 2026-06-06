@@ -1,0 +1,65 @@
+# =============================================================================
+# incr.rman - RMAN INCREMENTAL backup. Supports plain differential/cumulative
+#             level 1, level 0, AND the "incrementally updated" image-copy
+#             strategy (recover an image copy with a level-1 delta so a future
+#             restore is near-instant). Invoked by rman_incremental_backup.sh/.ps1.
+#
+# TIER: T2 | REVERSIBLE | creates backupsets / rolls forward an image copy;
+#                         never alters live datafiles. Safe to re-run.
+#
+# The wrapper substitutes the strategy by passing ONE of these define vars on
+# the RMAN command line (e.g. -- "DEFINE LVL=1"), so this single file covers
+# every incremental flavour without per-mode duplicate files:
+#   &&LVL   = 0 | 1                         (backup level)
+#   &&KIND  = DIFFERENTIAL | CUMULATIVE     (level-1 only; ignored for level 0)
+#   &&IUB   = YES | NO                      (incrementally-updated image-copy mode)
+#
+# 19c & 23ai: identical syntax on both EE releases. BLOCK CHANGE TRACKING (BCT)
+#             dramatically speeds level-1 scans; the wrapper precheck reports
+#             whether BCT is enabled. See references/version-notes.md.
+#
+# Data Guard: valid unchanged on a physical standby for offloaded incrementals.
+# =============================================================================
+
+SHOW ALL;
+
+RUN {
+  # ---- Incrementally-updated backup (image-copy roll-forward) ----------------
+  # When &&IUB = YES: first apply yesterday's level-1 to the image copy, then
+  # take today's level-1 FOR RECOVER OF COPY. Day 1 produces the level-0 copy
+  # automatically (RMAN makes the copy when none exists yet).
+  #
+  # When &&IUB = NO: take a normal LEVEL &&LVL backup set (&&KIND for level 1).
+  #
+  # The wrapper picks exactly one branch by templating this file; both branches
+  # are shown so the .rman is self-documenting. The active branch is uncommented
+  # by the wrapper at render time (see rman_incremental_backup.* RENDER step).
+
+# >>> BEGIN IUB-BRANCH (active when IUB=YES) >>>
+  # RECOVER COPY OF DATABASE WITH TAG 'ODB_IUB';
+  # BACKUP
+  #   INCREMENTAL LEVEL 1
+  #   FOR RECOVER OF COPY WITH TAG 'ODB_IUB'
+  #   DATABASE;
+# <<< END IUB-BRANCH <<<
+
+# >>> BEGIN STD-BRANCH (active when IUB=NO) >>>
+  BACKUP
+    AS BACKUP SET
+    INCREMENTAL LEVEL &&LVL &&KIND
+    DATABASE
+    TAG 'ODB_INCR_L&&LVL'
+    PLUS ARCHIVELOG
+      TAG 'ODB_INCR_ARCH'
+      NOT BACKED UP;
+# <<< END STD-BRANCH <<<
+
+  BACKUP CURRENT CONTROLFILE;
+}
+
+# Validate what this run produced.
+RESTORE DATABASE VALIDATE;
+
+LIST BACKUP OF DATABASE SUMMARY;
+LIST COPY OF DATABASE SUMMARY;
+REPORT NEED BACKUP;

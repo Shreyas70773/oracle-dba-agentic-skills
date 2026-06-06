@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  =============================================================================
+  Oracle DBA - Networking & Connectivity : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) jobs only. The mutating networking actions (listener
+  restart/reload, listener.ora / tnsnames.ora edits, ALTER SYSTEM REGISTER) are
+  EVENT-DRIVEN (run on demand after a config change or incident), NOT on a timer,
+  so they are intentionally NOT scheduled here. Tier-3 work (CMAN setup, SDU/buffer
+  tuning) lives in references\runbooks.md and is human-driven only
+  (Require-ApprovalToken). Never schedule a T3 action.
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope and whose ORACLE_HOME\bin (lsnrctl,
+  tnsping) is on PATH. Secrets come from the wallet only - never in this file.
+  These are read-only monitors; they emit metrics/findings and change nothing.
+
+  =========================================================================
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  =========================================================================
+  Run from an elevated prompt. Replace ORCLPDB1 with your service alias.
+
+  schtasks /Create /TN "OracleDBA\Networking\Listener-Status" /SC MINUTE /MO 5 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\listener_restart.ps1 status -Listener LISTENER"
+  schtasks /Create /TN "OracleDBA\Networking\Tnsping-Probe" /SC MINUTE /MO 5 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\tnsping_test.ps1 -Alias ORCLPDB1"
+  schtasks /Create /TN "OracleDBA\Networking\SvcReg-Status" /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\service_registration.ps1 status"
+  schtasks /Create /TN "OracleDBA\Networking\Conn-Diagnose" /SC HOURLY /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\connection_diagnose.ps1 -Alias ORCLPDB1 -Listener LISTENER"
+
+  =========================================================================
+  OPTION B - import a single task from XML
+  =========================================================================
+  Task Scheduler imports ONE <Task> per file. The first <Task> below
+  (Listener-Status) is ready to import as-is:
+      schtasks /Create /TN "OracleDBA\Networking\Listener-Status" /XML listener-status.xml /RU <svc-account> /RP *
+  The rest are commented templates - copy one out to its own .xml to use it.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-networking-connectivity</Author>
+    <Description>T1 read-only listener status monitor (lsnrctl/srvctl status) every 5 minutes. Surfaces a down/hung listener fast (ORA-12541 first responder). Changes nothing.</Description>
+    <URI>\OracleDBA\Networking\Listener-Status</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-04T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\listener_restart.ps1" status -Listener LISTENER</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Tnsping-Probe  (T1 read-only, every 5 min)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\tnsping_test.ps1" -Alias ORCLPDB1
+    Trigger:   <TimeTrigger><Repetition><Interval>PT5M</Interval></Repetition><StartBoundary>2026-01-04T00:00:00</StartBoundary></TimeTrigger>
+
+  SvcReg-Status  (T1 read-only, every 15 min)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\service_registration.ps1" status
+    Trigger:   <TimeTrigger><Repetition><Interval>PT15M</Interval></Repetition><StartBoundary>2026-01-04T00:00:00</StartBoundary></TimeTrigger>
+
+  Conn-Diagnose  (T1 read-only, hourly)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\networking-connectivity\scripts\connection_diagnose.ps1" -Alias ORCLPDB1 -Listener LISTENER
+    Trigger:   <CalendarTrigger><Repetition><Interval>PT1H</Interval></Repetition><StartBoundary>2026-01-04T00:00:00</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
+
+  =============================================================================
+  NOT scheduled (run on demand, after a config change or incident):
+    listener_restart.ps1 reload|start|stop|restart  (T2)
+    listener_create_config.ps1                        (T2)
+    tnsnames_maintenance.ps1 add|update|remove        (T2)
+    service_registration.ps1 force                    (T2)
+  NOT scheduled (TIER 3, human-driven only): CMAN setup, network/SDU/buffer
+  tuning - see references\runbooks.md (Require-ApprovalToken).
+  =============================================================================
+-->

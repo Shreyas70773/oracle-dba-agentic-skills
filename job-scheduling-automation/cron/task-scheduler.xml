@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  =============================================================================
+  Oracle DBA - Job Scheduling and Automation : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here drops/recreates a scheduler object or forces a job run; those are
+  TIER 3 (references\runbooks.md, human-driven, Require-ApprovalToken). Only the
+  read-only MONITORING tasks are registered by default. The T2 create/reschedule/
+  remediate wrappers are operator-initiated changes, not recurring tasks.
+
+  Adjust the install root below before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\job-scheduling-automation
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope. The OS cron monitor (CronMonitor)
+  does NOT need DB access. Secrets come from the wallet only; never in this file.
+
+  =============================================================================
+  OPTION A : register the monitoring tasks with schtasks.exe (recommended)
+  =============================================================================
+  Run from an elevated prompt. (Flags use a single leading dash inside this
+  comment to keep the XML comment legal; supply the real double-dash on the CLI.)
+
+  schtasks /Create /TN "OracleDBA\Jobs\SchedulerMonitor" /SC HOURLY /MO 4 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\job-scheduling-automation\scripts\checks\check_scheduler_jobs.ps1 -MaxBroken 0 -MaxFailedRuns 0"
+  schtasks /Create /TN "OracleDBA\Jobs\CronMonitor"      /SC DAILY  /ST 07:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\job-scheduling-automation\scripts\checks\check_cron_jobs.ps1 -LookbackHours 24 -MaxFailures 0"
+  schtasks /Create /TN "OracleDBA\Jobs\ChainStatus"      /SC DAILY  /ST 07:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\job-scheduling-automation\scripts\configure_chain.ps1 status"
+
+  =============================================================================
+  OPTION B : import a single task from XML
+  =============================================================================
+  Task Scheduler imports ONE <Task> per file. The single <Task> below
+  (SchedulerMonitor) is the live, importable definition. The remaining task
+  definitions are documented as plain text after the closing tag (NOT inside an
+  XML comment, so this file stays valid XML and schtasks /XML can import it).
+      schtasks /Create /TN "OracleDBA\Jobs\SchedulerMonitor" /XML task-scheduler.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-job-scheduling-automation</Author>
+    <Description>T1 read-only DBMS_SCHEDULER job monitoring every 4 hours. Surfaces BROKEN jobs and FAILED runs in the last 24h via SQLcl saved connection dba_ai_conn. No mutation.</Description>
+    <URI>\OracleDBA\Jobs\SchedulerMonitor</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT4H</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\job-scheduling-automation\scripts\checks\check_scheduler_jobs.ps1" -MaxBroken 0 -MaxFailedRuns 0</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file; only Description,
+  Trigger and Arguments change; RegistrationInfo / Principals / Settings as above)
+  =============================================================================
+
+  CronMonitor  (T1 read-only, daily 07:30; no DB connection required)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\job-scheduling-automation\scripts\checks\check_cron_jobs.ps1" -LookbackHours 24 -MaxFailures 0
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:30
+
+  ChainStatus  (T1 read-only, daily 07:45)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\job-scheduling-automation\scripts\configure_chain.ps1" status
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:45
+
+  =============================================================================
+  OPT-IN T2 TEMPLATES (NOT registered by default; object lifecycle is operator-
+  initiated). Add the dry-run-override execute flag only for a recurring, well-
+  understood, idempotent change. (The execute flag is the literal token
+  "execute" with a double-dash prefix on the CLI; it is written here without the
+  digraph so this XML comment stays legal.)
+  =============================================================================
+  Reschedule-Enforce  (T2, drift-correct a job's repeat_interval to a standard)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "...\scripts\reschedule_job.ps1" -Owner HR -Name LOAD_FACTS -Interval "FREQ=DAILY;BYHOUR=2" -Execute
+  Remediate  (T2, re-enable a flaky job AFTER its root cause is permanently fixed)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "...\scripts\job_failure.ps1" remediate -Owner HR -Name LOAD_FACTS -Execute
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): DROP_JOB / DROP_CHAIN / DROP_PROGRAM,
+  DROP_SCHEDULER_CREDENTIAL, forced RUN_JOB of a destructive job, purging job logs
+  beyond policy. See references\runbooks.md (Require-ApprovalToken).
+  =============================================================================
+-->

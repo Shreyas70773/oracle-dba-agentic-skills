@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Multitenant (CDB / PDB) : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs a structural operation (relocate / plug / drop / app
+  container) - all of those are TIER 3, live in references\runbooks.md, and are
+  human-driven (Require-ApprovalToken). Never schedule a T3 action. T2 jobs
+  require --execute (dry-run is default).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\multitenant-cdb-pdb
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope.
+  Secrets come from the wallet only - never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt.
+
+  schtasks /Create /TN "OracleDBA\Multitenant\PDB-Status" /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\multitenant-cdb-pdb\scripts\checks\check_pdb_status.ps1 -MaxRestricted 0 -MaxViolations 0"
+  schtasks /Create /TN "OracleDBA\Multitenant\PDB-EnsureOpen" /SC DAILY /ST 05:50 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\multitenant-cdb-pdb\scripts\pdb_open_close.ps1 -Pdb ALL -Action open -OpenMode 'READ WRITE' --execute"
+  schtasks /Create /TN "OracleDBA\Multitenant\PDB-SaveState" /SC DAILY /ST 05:55 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\multitenant-cdb-pdb\scripts\save_pdb_state.ps1 -Pdb ALL -Action save --execute"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block
+  below to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Multitenant\PDB-Status" /XML pdb-status.xml /RU <svc-account> /RP *
+  The first <Task> element below (PDB-Status, T1 read-only) is ready to import
+  as-is; the others are commented templates - copy one out to its own file to use.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-multitenant-cdb-pdb</Author>
+    <Description>T1 read-only CDB/PDB status monitoring every 15 minutes (PDBs not READ WRITE, RESTRICTED PDBs, unresolved plug-in violations). No --execute; never mutates.</Description>
+    <URI>\OracleDBA\Multitenant\PDB-Status</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT15M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-04T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\multitenant-cdb-pdb\scripts\checks\check_pdb_status.ps1" -MaxRestricted 0 -MaxViolations 0</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  PDB-EnsureOpen  (T2, daily 05:50 - re-open user PDBs that drifted closed)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\multitenant-cdb-pdb\scripts\pdb_open_close.ps1" -Pdb ALL -Action open -OpenMode 'READ WRITE' --execute
+    Trigger:   ScheduleByDay DaysInterval 1 @ 05:50
+    Note:      In production, prefer listing specific PDBs over ALL if some must stay READ ONLY/closed.
+
+  PDB-SaveState  (T2, daily 05:55 - persist open-mode across CDB restart; PRIMARY only on Data Guard)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\multitenant-cdb-pdb\scripts\save_pdb_state.ps1" -Pdb ALL -Action save --execute
+    Trigger:   ScheduleByDay DaysInterval 1 @ 05:55
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): PDB relocation, plug, drop,
+  application container install/upgrade/sync, drop lockdown profile.
+  See references\runbooks.md. T2 clone / unplug / CDB resource plan / lockdown
+  changes are on-demand operator actions (run with --execute when needed), not
+  scheduled, because they are intentional one-off changes rather than periodic.
+  =============================================================================
+-->

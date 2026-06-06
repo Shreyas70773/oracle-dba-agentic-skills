@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Cloning, Refresh & Migration : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here clones/duplicates/transports/cuts-over a database - every
+  DESTRUCTIVE action (RMAN DUPLICATE, snapshot mount/OPEN RESETLOGS, TTS/XTTS
+  transport + CONVERT, ZDM cutover, heterogeneous/GoldenGate cutover, DROP PDB)
+  is TIER 3, lives in references\runbooks.md, and is human-driven
+  (Require-ApprovalToken). Never schedule a destructive clone or a cutover.
+  Only RECURRING jobs belong here; snapshot/TTS/XTTS/DUPLICATE/ZDM are
+  event-driven and intentionally NOT scheduled. T2 jobs require --execute
+  (dry-run is default). Refresh/mask jobs run ONLY against non-prod
+  (--env-tag + --i-understand). mask_apply.sql additionally enforces, in the DB,
+  an UNCONDITIONAL %PROD%/%PRD% refusal (ENV_TAG can NOT override it), a required
+  NONPROD marker (DATABASE_PROPERTIES ODB_NONPROD_MARKER), and a CONFIRM_APPLY=APPLY
+  commit gate; register the marker once per non-prod DB (see runbooks.md#mask).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\cloning-refresh-migration
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn (and the Data Pump wallet alias) is in scope.
+  Secrets come from the wallet only - never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. Path = full path to the .ps1 under ODB_HOME\scripts.
+
+  schtasks /Create /TN "OracleDBA\Cloning\PDB-Refresh" /SC WEEKLY /D MON,TUE,WED,THU,FRI,SAT /ST 02:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\cloning-refresh-migration\scripts\pdb_clone_refresh.ps1 --op refresh --target SALES_TEST --execute"
+  schtasks /Create /TN "OracleDBA\Cloning\TestDev-Refresh" /SC WEEKLY /D SUN /ST 03:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\cloning-refresh-migration\scripts\testdev_refresh.ps1 --strategy schema --directory DATA_PUMP_DIR --dumpfile sales_%U.dmp --schemas SALES --remap-schema SALES_PROD:SALES_TEST --env-tag TEST --i-understand --mask NONPROD_DEFAULT --execute"
+  schtasks /Create /TN "OracleDBA\Cloning\Migration-Readiness" /SC DAILY /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -Command \"& sql -S /@dba_ai_conn '@C:\oracle-dba\.claude\skills\oracle-dba\cloning-refresh-migration\sql\migration_source_readiness.sql'\""
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block
+  below to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Cloning\PDB-Refresh" /XML pdb-refresh.xml /RU <svc-account> /RP *
+  The first <Task> element below (PDB-Refresh) is ready to import as-is; the rest
+  are provided as commented templates - copy one out to its own file to use it.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-cloning-refresh-migration</Author>
+    <Description>T2 nightly refresh of a refreshable-clone PDB (pull source redo) for non-prod. Dry-run is default; --execute required. Idempotent: refreshing a current clone applies zero redo. Reversible via DROP PDB (T3 #pdb-clone).</Description>
+    <URI>\OracleDBA\Cloning\PDB-Refresh</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-05T02:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><Monday /><Tuesday /><Wednesday /><Thursday /><Friday /><Saturday /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT4H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\cloning-refresh-migration\scripts\pdb_clone_refresh.ps1" --op refresh --target SALES_TEST --execute</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  TestDev-Refresh  (T2, weekly Sun 03:00 - non-prod refresh + mask)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\cloning-refresh-migration\scripts\testdev_refresh.ps1" --strategy schema --directory DATA_PUMP_DIR --dumpfile sales_%U.dmp --schemas SALES --remap-schema SALES_PROD:SALES_TEST --env-tag TEST --i-understand --mask NONPROD_DEFAULT --execute
+    Trigger:   ScheduleByWeek Sunday @ 2026-01-04T03:00:00
+    Note:      Refuses prod (--env-tag/--i-understand + mask_apply.sql layered guards:
+               unconditional %PROD%/%PRD% refusal, required NONPROD marker, CONFIRM_APPLY).
+
+  Migration-Readiness  (T1 read-only, daily 06:30)
+    Command:   powershell.exe
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -Command "& sql -S /@dba_ai_conn '@C:\oracle-dba\.claude\skills\oracle-dba\cloning-refresh-migration\sql\migration_source_readiness.sql'"
+    Trigger:   ScheduleByDay DaysInterval 1 @ 2026-01-05T06:30:00
+    Note:      Pure observe via SQLcl saved wallet connection dba_ai_conn; no --execute.
+
+  =============================================================================
+  NOT scheduled (event-driven and/or TIER 3, human-driven only):
+    - RMAN DUPLICATE clone (T3 #clone-db); clone_db_precheck.sql run on demand.
+    - Snapshot clone provision/mount: storage hook + T3 mount (#snapshot-clone).
+    - TTS / XTTS transport + RMAN CONVERT (T3 #tts / #xtts / #endian-convert).
+    - ZDM eval (run at migration time) and ZDM cutover (T3 #zdm-cutover).
+    - Heterogeneous readiness (on demand) and GoldenGate cutover (T3 #heterogeneous).
+    - DROP clone PDB (T3 #pdb-clone) - the documented rollback, never scheduled.
+  See references\runbooks.md.
+  =============================================================================
+-->

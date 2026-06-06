@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Enterprise Manager (OEM) / Tooling : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs an OEM/Cloud Control upgrade or destructive repository
+  operation - all of those are TIER 3, live in references\runbooks.md, and are
+  human-driven (Require-ApprovalToken). Never schedule an upgrade or a repo drop.
+
+  Most OEM operations are EVENT-DRIVEN, not scheduled: target add/remove/relocate,
+  agent sync, blackout create/stop, template create/apply/delete run on demand and
+  are NOT scheduled. The genuinely periodic OEM work is repository monitoring +
+  repository optimizer-stats gather.
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\enterprise-manager-oem-tooling
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope; the OMS status job must run on the OMS
+  host with an out-of-band emctl/emcli session. T2 jobs require --execute (dry-run
+  is the default). Secrets come from the wallet only - never put credentials here.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt.
+
+  schtasks /Create /TN "OracleDBA\OEM\Repo-Status"    /SC DAILY /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\enterprise-manager-oem-tooling\scripts\repository_admin.ps1 status"
+  schtasks /Create /TN "OracleDBA\OEM\Repo-Inventory" /SC DAILY /ST 07:15 /TR "sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\enterprise-manager-oem-tooling\sql\repository_dictionary.sql"
+  schtasks /Create /TN "OracleDBA\OEM\Repo-Stats"     /SC WEEKLY /D SUN /ST 02:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\enterprise-manager-oem-tooling\scripts\repository_admin.ps1 gather-stats --execute"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block
+  below to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\OEM\Repo-Stats" /XML repo-stats.xml /RU <svc-account> /RP *
+  The first <Task> element below (Repo-Stats, T2 weekly) is ready to import as-is;
+  the others are commented templates - copy one out to its own file to use it.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-enterprise-manager-oem-tooling</Author>
+    <Description>T2 weekly SYSMAN repository optimizer-stats gather via dba_ai_conn. Dry-run is default; --execute required. Reversible (stats restorable from history); re-runnable.</Description>
+    <URI>\OracleDBA\OEM\Repo-Stats</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-04T02:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><Sunday /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\enterprise-manager-oem-tooling\scripts\repository_admin.ps1" gather-stats --execute</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments change between them; the
+  RegistrationInfo / Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Repo-Status  (T1 read-only, daily 07:00 - run on the OMS host)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\enterprise-manager-oem-tooling\scripts\repository_admin.ps1" status
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:00
+
+  Repo-Inventory  (T1 read-only, daily 07:15 - SYSMAN MGMT$ views via dba_ai_conn)
+    Command:   sql.exe (SQLcl on PATH)
+    Arguments: -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\enterprise-manager-oem-tooling\sql\repository_dictionary.sql
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:15
+
+  =============================================================================
+  NOT scheduled (event-driven, run on demand): target add/remove/relocate, agent
+  sync, blackout create/stop, monitoring template export/create/apply/delete,
+  repository pause/resume. Use scripts\manage_*.ps1 / repository_admin.ps1 as needed.
+
+  NOT scheduled (TIER 3, human-driven only): OEM/Cloud Control upgrade, repository
+  DB upgrade, OMS/repository DR, and destructive repository admin (DROP SYSMAN,
+  AQ reset, purge redesign, repo move). See references\runbooks.md.
+  =============================================================================
+-->

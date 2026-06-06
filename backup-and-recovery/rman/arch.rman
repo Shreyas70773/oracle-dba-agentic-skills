@@ -1,0 +1,45 @@
+# =============================================================================
+# arch.rman - RMAN ARCHIVED REDO LOG backup. Backs up all not-yet-backed-up
+#             archived logs and (optionally) deletes the inputs once safely on
+#             N copies. Invoked by rman_archivelog_backup.sh/.ps1.
+#
+# TIER: T2 | REVERSIBLE | backing up archivelogs is additive. DELETE INPUT is
+#                         reversible only against retention policy, and only runs
+#                         after the log is backed up the configured number of
+#                         times; the wrapper gates DELETE behind --execute.
+#
+# &&DELETE_INPUT = YES | NO   (templated by the wrapper; default NO in dry-run)
+#
+# 19c & 23ai: identical on both EE releases.
+# Data Guard: on a standby, archivelog backups are commonly offloaded here so the
+#             primary's FRA is relieved; the wrapper selects the standby target.
+# =============================================================================
+
+SHOW ALL;
+
+# Re-validate the inventory so we don't try to back up logs already gone.
+CROSSCHECK ARCHIVELOG ALL;
+
+RUN {
+  # Switch the current online log so the most recent transactions are archived
+  # and therefore captured by this backup (ALL means everything archived).
+  SQL 'ALTER SYSTEM ARCHIVE LOG CURRENT';
+
+  # Back up everything not already backed up; tag for retention reporting.
+  BACKUP
+    AS BACKUP SET
+    ARCHIVELOG ALL
+    NOT BACKED UP 1 TIMES
+    TAG 'ODB_ARCH';
+
+  BACKUP CURRENT CONTROLFILE;
+}
+
+# Optional reclaim: only when the wrapper rendered DELETE_INPUT=YES (post backup,
+# honouring CONFIGURE ARCHIVELOG DELETION POLICY = BACKED UP n TIMES).
+# >>> BEGIN DELETE-BRANCH (active when DELETE_INPUT=YES) >>>
+# DELETE NOPROMPT ARCHIVELOG ALL BACKED UP 1 TIMES TO DEVICE TYPE DISK;
+# <<< END DELETE-BRANCH <<<
+# (the DELETE line above is uncommented by the wrapper only when --delete-input is set)
+
+LIST BACKUP OF ARCHIVELOG ALL SUMMARY;

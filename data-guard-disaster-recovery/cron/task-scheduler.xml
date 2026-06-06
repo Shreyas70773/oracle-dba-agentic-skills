@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  oracle-dba / data-guard-disaster-recovery — Windows Task Scheduler definitions.
+
+  WHAT IS SCHEDULED, AND WHY ONLY THESE
+  Only TIER-1 (OBSERVE, read-only) Data Guard jobs are scheduled. They change
+  nothing, are idempotent, and log to the canonical Windows path
+    C:\ProgramData\oracle-dba\logs\data-guard\data-guard.log
+  for a monitor/alerting pipeline to scrape (apply/transport lag, archive-gap).
+
+  NOTHING T2+ IS SCHEDULED — BY DESIGN. The T2 actions
+    (archive_gap_resolution nudge, dg_broker_config set/enable,
+     dg_observer start/stop, active_data_guard enable/disable)
+  default to -DryRun and require an explicit, human-intended -Execute. They are
+  reversible but operator-driven (a gap nudge restarts Redo Apply; an ADG toggle
+  changes open_mode; the observer underpins automatic failover). An FSFO observer
+  is a long-running process — run it as a Windows service on the observer host,
+  not a scheduled task (see references/runbooks.md#fsfo). ALL TIER-3 work is
+  runbook-only + approval token and is NEVER scheduled.
+
+  This file contains TWO task definitions. Import each separately, e.g.:
+    schtasks /Create /TN "OracleDBA\DG-Status"   /XML dg-status.xml
+    schtasks /Create /TN "OracleDBA\DG-LagMon"   /XML dg-lagmon.xml
+  (split this file per <Task>, or recreate via PowerShell Register-ScheduledTask).
+  Edit the skill path, run-as principal, and pwsh.exe path to the deployment host.
+
+  ── TASK 1: DG status snapshot — every 5 minutes (read-only) ──────────────────
+-->
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Oracle Data Guard TIER-1 read-only health snapshot (dg_status.ps1 all): role, open_mode, protection mode, apply/transport lag, gaps, plus dgmgrl SHOW CONFIGURATION. Self-executes freely; changes nothing.</Description>
+    <URI>\OracleDBA\DG-Status</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <!-- Run as the Oracle service/DBA account; least privilege; wallet-backed dba_ai_conn. -->
+      <UserId>ORADBA</UserId>
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT4M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>C:\Program Files\PowerShell\7\pwsh.exe</Command>
+      <!-- Edit the skill path to the deployment location. -->
+      <Arguments>-NoProfile -NonInteractive -File "C:\ProgramData\oracle-dba\skills\data-guard-disaster-recovery\scripts\dg_status.ps1" all</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  ── TASK 2: apply/transport lag monitor — every 2 minutes (read-only) ─────────
+-->
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Oracle Data Guard TIER-1 read-only apply/transport lag report (sql/dg_lag_monitor.sql via SQLcl on dba_ai_conn). High-frequency for an RPO/RTO dashboard; emits machine-parseable KEYVAL/metric lines. Changes nothing.</Description>
+    <URI>\OracleDBA\DG-LagMon</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <Repetition>
+        <Interval>PT2M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>ORADBA</UserId>
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT2M</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>sql.exe</Command>
+      <!-- SQLcl runs the read-only lag report through the saved wallet connection. -->
+      <Arguments>-S /nolog @"C:\ProgramData\oracle-dba\skills\data-guard-disaster-recovery\sql\dg_lag_monitor.sql"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  Additional read-only jobs you may add as further <Task> blocks, mirroring the
+  Linux crontab.d fragment:
+    * archive_gap_resolution.ps1 detect      (every 5 min — gap DETECT only)
+    * sql\dg_config_check.sql                (hourly — readiness PASS/FAIL inventory)
+  Keep them TIER-1 only. Do not schedule any -Execute (T2) action.
+-->

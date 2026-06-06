@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Exadata / Engineered Systems : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here patches a cell/switch/compute node, rebuilds a griddisk, sets a cell
+  IORMPLAN, resizes flash cache, or rebalances for an expansion - all of that is
+  TIER 3, lives in references\runbooks.md, and is human-driven (Require-ApprovalToken).
+  Never schedule a T3 action. T2 jobs require the execute flag (dry-run is default);
+  the patch precheck task below is intentionally PREVIEW (no execute flag).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl saved
+  connection dba_ai_conn is in scope, and (for cell/IORM status) whose key-based SSH
+  can reach the cells via a management host with cellcli/dcli in PATH. Off-cluster the
+  read-only scripts no-op and fall back to the in-DB summary. Secrets from the wallet only.
+
+  =========================================================================
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  =========================================================================
+  Run from an elevated prompt.
+
+  schtasks /Create /TN "OracleDBA\Exadata\Exachk-Health"     /SC WEEKLY /D SUN /ST 02:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\run_exachk.ps1 -Silent"
+  schtasks /Create /TN "OracleDBA\Exadata\Cell-Status"       /SC DAILY  /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\cell_status.ps1"
+  schtasks /Create /TN "OracleDBA\Exadata\IORM-Status"       /SC DAILY  /ST 06:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\iorm_status.ps1"
+  schtasks /Create /TN "OracleDBA\Exadata\SmartScan-Diag"    /SC DAILY  /ST 06:50 /TR "sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\sql\smartscan_diagnostics.sql"
+  schtasks /Create /TN "OracleDBA\Exadata\Expansion-Ready"   /SC WEEKLY /D MON /ST 07:15 /TR "sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\sql\expansion_readiness.sql"
+  schtasks /Create /TN "OracleDBA\Exadata\Patch-Precheck-Preview" /SC MONTHLY /D 1 /ST 08:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\patch_precheck.ps1 -Component cells"
+
+  =========================================================================
+  OPTION B - import a single task from XML
+  =========================================================================
+  Task Scheduler imports ONE <Task> per file. The first <Task> element below
+  (Exachk-Health) is ready to import as-is; the rest are commented templates -
+  copy one out to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Exadata\Exachk-Health" /XML exachk-health.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-exadata-engineered-systems</Author>
+    <Description>T1 weekly Exadata health check (exachk via AHF) + in-DB summary. Read-only; produces a timestamped report and surfaces findings.</Description>
+    <URI>\OracleDBA\Exadata\Exachk-Health</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-04T02:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><Sunday /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT4H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\run_exachk.ps1" -Silent</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file)
+  Only the Description + Trigger + Arguments change; the RegistrationInfo /
+  Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Cell-Status  (T1 read-only, daily 06:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\cell_status.ps1"
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:30
+
+  IORM-Status  (T1 read-only, daily 06:45)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\iorm_status.ps1"
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:45
+
+  SmartScan-Diag  (T1 read-only in-DB, daily 06:50)
+    Command:   sql.exe
+    Arguments: -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\sql\smartscan_diagnostics.sql
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:50
+
+  Expansion-Ready  (T1 read-only in-DB, weekly Mon 07:15)
+    Command:   sql.exe
+    Arguments: -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\sql\expansion_readiness.sql
+    Trigger:   ScheduleByWeek Monday @ 07:15
+
+  Patch-Precheck-Preview  (T2 PREVIEW ONLY - no execute flag; monthly day 1 08:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\exadata-engineered-systems\scripts\patch_precheck.ps1" -Component cells
+    Trigger:   ScheduleByMonth DaysOfMonth 1 @ 08:00
+    NOTE: this prints the patchmgr precheck command without running it. Run the real
+          precheck/apply by hand per change window; the APPLY is TIER 3 (runbook).
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): cell/switch/compute patch APPLY,
+  griddisk/celldisk/flashcache create/alter/drop, cell IORMPLAN config, DBRM plan
+  DEFINITION DDL, ASM rebalance for expansion. See references\runbooks.md.
+  The reversible T2 actions (dbrm_plan_apply -Execute, flashcache_hint -Execute,
+  patch_precheck with the execute flag) are change-window operations run by hand,
+  not scheduled.
+  =============================================================================
+-->

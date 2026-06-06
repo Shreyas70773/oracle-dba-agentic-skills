@@ -1,0 +1,50 @@
+=============================================================================
+Oracle DBA - Capacity Planning & Reporting : Windows Task Scheduler registration
+=============================================================================
+Companion to task-scheduler.xml. That XML file holds the SINGLE importable T2
+job (Capture-Space); schtasks /XML imports exactly one <Task> per file, so the
+read-only report jobs are registered here as schtasks /Create commands instead.
+
+Schedulable jobs:
+  - ONE T2 (reversible, additive, dry-run-default) space-metrics capture. It
+    defaults to dry-run; pass --execute to actually MERGE. Drop --execute to keep
+    it a safe preview-only run.
+  - SEVEN T1 (observe, read-only) reports. No --execute; they never mutate.
+
+NOTHING here provisions anything or runs DDL. All PROVISIONING and repository
+creation is TIER 3, lives in references\runbooks.md, and is human-driven
+(Require-ApprovalToken). Never schedule a provisioning action.
+
+INSTALL
+  - Adjust the install root in every /TR path below to your real location:
+        C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting
+  - Run each command from an elevated prompt.
+  - Run each task under a service account whose Oracle Wallet entry for the SQLcl
+    saved connection dba_ai_conn is in scope (add /RU <svc-account> /RP * to bind
+    the account, or set it in Task Scheduler after creation).
+  - Secrets come from the wallet only - never put credentials in these commands.
+
+-----------------------------------------------------------------------------
+OPTION A - register every job with schtasks.exe (one task each)
+-----------------------------------------------------------------------------
+schtasks /Create /TN "OracleDBA\Capacity\Capture-Space"     /SC DAILY  /ST 06:10 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\capture_space_snapshot.ps1 --execute"
+schtasks /Create /TN "OracleDBA\Capacity\Report-Status"     /SC DAILY  /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\checks\run_report.ps1 -Report status"
+schtasks /Create /TN "OracleDBA\Capacity\Report-Resource"   /SC DAILY  /ST 06:35 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\checks\run_report.ps1 -Report resource"
+schtasks /Create /TN "OracleDBA\Capacity\Report-SpaceTrend" /SC WEEKLY /D MON /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\checks\run_report.ps1 -Report space-trend"
+schtasks /Create /TN "OracleDBA\Capacity\Report-Forecast"   /SC WEEKLY /D MON /ST 07:10 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\checks\run_report.ps1 -Report forecast -WarnDaysFull 60"
+schtasks /Create /TN "OracleDBA\Capacity\Report-Recommend"  /SC WEEKLY /D MON /ST 07:20 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\checks\run_report.ps1 -Report recommendation"
+schtasks /Create /TN "OracleDBA\Capacity\Report-SLA"        /SC MONTHLY /D 1 /ST 08:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\checks\run_report.ps1 -Report sla"
+schtasks /Create /TN "OracleDBA\Capacity\Report-Chargeback" /SC MONTHLY /D 1 /ST 08:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\capacity-planning-reporting\scripts\checks\run_report.ps1 -Report chargeback"
+
+-----------------------------------------------------------------------------
+OPTION B - import the T2 capture from XML, register reports with Option A
+-----------------------------------------------------------------------------
+schtasks /Create /TN "OracleDBA\Capacity\Capture-Space" /XML task-scheduler.xml /RU <svc-account> /RP *
+(then run the seven Report-* lines from Option A above)
+
+=============================================================================
+NOT scheduled (TIER 3, human-driven only): metrics-repo / chargeback-repo DDL,
+capacity provisioning (add datafile / grow FRA / raise sessions / add CPU/mem/
+node), SLA source wiring. See references\runbooks.md. The reports RECOMMEND;
+humans (with an approval token) provision.
+=============================================================================

@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Incident & Problem Management : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe, read-only) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here kills a session, restarts an instance/clusterware, takes a hanganalyze/
+  systemstate dump, applies a patch, or works an SR - all of those are TIER 3, live in
+  references\runbooks.md, and are human-driven (Require-ApprovalToken). Never schedule a
+  T3 action.
+
+  Most incident tasks are EVENT-DRIVEN (triage/ack, escalate, listener restart, AHF/TFA
+  collection, SR logging, KEDB docs) and are NOT scheduled - they run on demand. The few
+  tasks below are proactive read-only sweeps.
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\incident-problem-management
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl saved
+  connection dba_ai_conn is in scope. Secrets come from the wallet only - never put
+  credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt.
+
+  schtasks /Create /TN "OracleDBA\Incident\Hang-Sweep" /SC HOURLY /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\incident-problem-management\scripts\hang_deadlock_analyze.ps1 -BlockSecs 120"
+  schtasks /Create /TN "OracleDBA\Incident\Ora-Error-Scan" /SC DAILY /ST 07:20 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\incident-problem-management\scripts\ora_error_diagnose.ps1"
+  schtasks /Create /TN "OracleDBA\Incident\Investigation-Daily" /SC DAILY /ST 07:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\incident-problem-management\scripts\incident_investigation.ps1 -WindowHours 24"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. The first <Task> element below
+  (Investigation-Daily) is ready to import as-is; the others are commented templates
+  - copy one out to its own .xml to use it.
+      schtasks /Create /TN "OracleDBA\Incident\Investigation-Daily" /XML investigation-daily.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-incident-problem-management</Author>
+    <Description>T1 read-only daily incident-investigation correlation over the last 24h (alert log, ADR incidents, ASH top waits/SQL, changed params). Read-only; no --execute. ASH requires the Diagnostics Pack.</Description>
+    <URI>\OracleDBA\Incident\Investigation-Daily</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-04T07:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\incident-problem-management\scripts\incident_investigation.ps1" -WindowHours 24</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file)
+  Only the Description + Trigger + Arguments change; the RegistrationInfo /
+  Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Hang-Sweep  (T1 read-only, hourly)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\incident-problem-management\scripts\hang_deadlock_analyze.ps1" -BlockSecs 120
+    Trigger:   <TimeTrigger><Repetition><Interval>PT1H</Interval></Repetition><StartBoundary>2026-01-04T00:00:00</StartBoundary></TimeTrigger>
+
+  Ora-Error-Scan  (T1 read-only, daily 07:20)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\incident-problem-management\scripts\ora_error_diagnose.ps1"
+    Trigger:   ScheduleByDay DaysInterval 1 @ 07:20
+
+  =============================================================================
+  NOT scheduled (event-driven T1/T2): incident_triage (ack), escalate_incident,
+  service_restart (listener), collect_diagnostics (AHF/TFA), sr_log, kedb_document.
+  NOT scheduled (TIER 3, human-driven only): instance/clusterware restart, kill session,
+  hanganalyze/systemstate dump, RCA writeup, ORA-00600/07445 remediation, working an SR,
+  performance war-room. See references\runbooks.md.
+  =============================================================================
+-->

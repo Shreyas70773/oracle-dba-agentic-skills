@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Flashback Technologies : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) jobs only. The mutating T2 flashback operations
+  (Flashback Table, Flashback Drop undrop, Flashback Transaction backout,
+  restore-point create/drop, FDA setup) are INCIDENT-DRIVEN: each needs an
+  operator-supplied target and runs once, under --execute, by a human - so they
+  are NOT scheduled. FLASHBACK DATABASE and the DB-wide structural toggles are
+  TIER 3 (references\runbooks.md) and are NEVER scheduled.
+
+  What IS scheduled is read-only T1 monitoring: restore-point + flashback-window
+  inventory, recyclebin contents, and Flashback Data Archive status.
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\flashback-technologies
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope. Secrets come from the wallet only -
+  never put credentials in this file. These are read-only (no --execute).
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt.
+
+  schtasks /Create /TN "OracleDBA\Flashback\RestorePoint-List" /SC DAILY /ST 06:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\flashback-technologies\scripts\restore_point.ps1 list"
+  schtasks /Create /TN "OracleDBA\Flashback\Recyclebin-List" /SC DAILY /ST 06:20 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\flashback-technologies\scripts\flashback_drop.ps1 list"
+  schtasks /Create /TN "OracleDBA\Flashback\FDA-Status" /SC DAILY /ST 06:25 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\flashback-technologies\scripts\fda.ps1 status"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block
+  to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Flashback\RestorePoint-List" /XML restorepoint-list.xml /RU <svc-account> /RP *
+  The first <Task> element below (RestorePoint-List) is ready to import as-is;
+  the rest are provided as commented templates - copy one out to its own file.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-flashback-technologies</Author>
+    <Description>T1 read-only daily inventory of restore points and the FLASHBACK DATABASE window (lingering GUARANTEED restore points are an FRA-fill risk). No changes are made; there is no --execute.</Description>
+    <URI>\OracleDBA\Flashback\RestorePoint-List</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-04T06:15:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\flashback-technologies\scripts\restore_point.ps1" list</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file)
+  Only the Description + Trigger time + Arguments change; the RegistrationInfo /
+  Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Recyclebin-List  (T1 read-only, daily 06:20)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\flashback-technologies\scripts\flashback_drop.ps1" list
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:20
+
+  FDA-Status  (T1 read-only, daily 06:25)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\flashback-technologies\scripts\fda.ps1" status
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:25
+
+  =============================================================================
+  NOT scheduled (incident-driven T2, human-run once with --execute):
+    flashback_table.ps1, flashback_drop.ps1 undrop, flashback_transaction.ps1
+    backout, restore_point.ps1 create|drop, fda.ps1 setup.
+  NOT scheduled (TIER 3, human-driven only): FLASHBACK DATABASE, enable/disable
+    FLASHBACK DATABASE, DB-wide supplemental logging. See references\runbooks.md.
+  =============================================================================
+-->

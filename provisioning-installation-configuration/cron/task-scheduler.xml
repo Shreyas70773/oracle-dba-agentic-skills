@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Provisioning, Installation & Configuration : Windows Task Scheduler
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  Most provisioning work is ONE-TIME setup and is NOT scheduled. The recurring value
+  here is DRIFT DETECTION and inventory: parameter-baseline drift, tnsping, PDB/ASM/
+  listener status. NOTHING here installs software, creates/drops a database, or
+  changes a character set/block size - all TIER 3 (references\runbooks.md), human-
+  driven (Require-ApprovalToken). Never schedule a T3 action. The one T2 job (baseline
+  apply PREVIEW) is intentionally run WITHOUT --execute so it changes nothing.
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl saved
+  connection dba_ai_conn is in scope. Secrets come from the wallet only - never put
+  credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. Adjust the -File path to your ODB_HOME\scripts.
+
+  schtasks /Create /TN "OracleDBA\Provisioning\ParamBaseline-Check" /SC DAILY /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\parameter_baseline.ps1 check -Manifest C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\references\parameter_baseline.example.conf"
+  schtasks /Create /TN "OracleDBA\Provisioning\PDB-Status"        /SC DAILY /ST 06:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\pdb_create.ps1 -Status"
+  schtasks /Create /TN "OracleDBA\Provisioning\TNS-Check"         /SC HOURLY /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\tnsnames_configure.ps1 check"
+  schtasks /Create /TN "OracleDBA\Provisioning\Listener-Status"   /SC DAILY /ST 06:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\listener_configure.ps1 -Name LISTENER -Status"
+  schtasks /Create /TN "OracleDBA\Provisioning\ASM-Status"        /SC DAILY /ST 06:20 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\asm_diskgroup.ps1 status"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. The first <Task> below
+  (ParamBaseline-Check) is ready to import as-is; the rest are commented templates -
+  copy one out to its own .xml to use it:
+      schtasks /Create /TN "OracleDBA\Provisioning\ParamBaseline-Check" /XML param-baseline-check.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-provisioning-installation-configuration</Author>
+    <Description>T1 read-only daily parameter-baseline drift report (running+spfile vs fleet baseline manifest). Surfaces config drift. Apply is manual under change control.</Description>
+    <URI>\OracleDBA\Provisioning\ParamBaseline-Check</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-02T06:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\parameter_baseline.ps1" check -Manifest "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\references\parameter_baseline.example.conf"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file)
+  Only Description + Trigger + Arguments change; RegistrationInfo / Principals /
+  Settings above apply unchanged.
+  =============================================================================
+
+  PDB-Status  (T1 read-only, daily 06:45)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\pdb_create.ps1" -Status
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:45
+
+  TNS-Check  (T1 read-only, hourly)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\tnsnames_configure.ps1" check
+    Trigger:   <CalendarTrigger><Repetition><Interval>PT1H</Interval></Repetition><StartBoundary>2026-01-02T00:00:00</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
+
+  Listener-Status  (T1 read-only, daily 06:15)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\listener_configure.ps1" -Name LISTENER -Status
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:15
+
+  ASM-Status  (T1 read-only, daily 06:20 - GI/+ASM hosts only)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\asm_diskgroup.ps1" status
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:20
+
+  ParamBaseline-ApplyPreview  (T2 DRY-RUN, weekly Sun 07:00 - NO --execute, changes nothing)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\scripts\parameter_baseline.ps1" apply -Manifest "C:\oracle-dba\.claude\skills\oracle-dba\provisioning-installation-configuration\references\parameter_baseline.example.conf"
+    Trigger:   ScheduleByWeek Sunday @ 07:00
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): RDBMS/Grid binary installation,
+  custom CREATE DATABASE, character-set/NLS change, block-size/storage design,
+  ASM add/drop disk + rebalance + DROP DISKGROUP, DROP DATABASE, DROP PDB,
+  fixed-user database-link passwords. See references\runbooks.md.
+  =============================================================================
+-->
+

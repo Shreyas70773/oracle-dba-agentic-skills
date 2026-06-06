@@ -1,0 +1,67 @@
+# =============================================================================
+# configure.rman - Persistent RMAN CONFIGURE settings: retention policy,
+#                  channels/parallelism, compression, encryption-aware,
+#                  control file + spfile autobackup, archivelog deletion policy.
+#                  Invoked by configure_rman.sh/.ps1.
+#
+# TIER: T2 | REVERSIBLE | CONFIGURE changes persist in the control file / catalog
+#                         but are fully reversible (CONFIGURE ... CLEAR restores
+#                         the default). Idempotent: re-applying the same values is
+#                         a no-op in RMAN. The wrapper diffs SHOW ALL first.
+#
+# Tunables are templated by the wrapper via DEFINE so one file serves all sites:
+#   &&RETENTION       e.g.  RECOVERY WINDOW OF 14 DAYS   |  REDUNDANCY 2
+#   &&PARALLELISM     e.g.  4
+#   &&DEVTYPE         DISK | SBT_TAPE
+#   &&COMPRESS        e.g.  MEDIUM   (BASIC|LOW|MEDIUM|HIGH; ACO needed for non-BASIC)
+#   &&AUTOBACKUP_FMT  control/spfile autobackup format path (FRA-aware)
+#
+# ENCRYPTION-AWARE: this file does NOT set a password-based key. Encryption is
+#   enabled transparently ONLY when a TDE wallet/keystore is open (the wrapper
+#   precheck reports wallet status). Password-based backup encryption keys are a
+#   secret and MUST come from the wallet at runtime, never from this file.
+#
+# 19c & 23ai: CONFIGURE syntax is identical on both EE releases. 23ai keeps the
+#   same retention/compression/autobackup semantics. See references/version-notes.md.
+#
+# Data Guard: in a DG config, CONFIGURE ... FOR DB_UNIQUE_NAME lets you keep
+#   distinct settings per database; the wrapper notes this. Defaults here apply
+#   to the connected target.
+# =============================================================================
+
+SHOW ALL;
+
+# ---- Retention policy (drives obsolete/expiry reporting) --------------------
+CONFIGURE RETENTION POLICY TO &&RETENTION;
+
+# ---- Default device + parallelism / channels --------------------------------
+CONFIGURE DEFAULT DEVICE TYPE TO &&DEVTYPE;
+CONFIGURE DEVICE TYPE &&DEVTYPE PARALLELISM &&PARALLELISM BACKUP TYPE TO BACKUPSET;
+
+# ---- Compression (Advanced Compression Option required for non-BASIC) -------
+CONFIGURE COMPRESSION ALGORITHM '&&COMPRESS';
+
+# ---- Encryption-aware --------------------------------------------------------
+# Transparent (TDE-wallet) encryption for the database, applied only if a
+# keystore is open. We do NOT embed a key. To DISABLE, the wrapper renders the
+# OFF variant instead. Default: ON for the database (transparent).
+CONFIGURE ENCRYPTION FOR DATABASE ON;
+CONFIGURE ENCRYPTION ALGORITHM 'AES256';
+
+# ---- Control file & spfile autobackup ---------------------------------------
+CONFIGURE CONTROLFILE AUTOBACKUP ON;
+CONFIGURE CONTROLFILE AUTOBACKUP FORMAT FOR DEVICE TYPE &&DEVTYPE TO '&&AUTOBACKUP_FMT';
+
+# ---- Archivelog deletion policy ---------------------------------------------
+# Don't let RMAN/FRA delete an archived log until it is backed up at least once
+# (BACKED UP 1 TIMES). On Data Guard, prefer "APPLIED ON ALL STANDBY" — the
+# wrapper renders that variant when topology=data_guard.
+CONFIGURE ARCHIVELOG DELETION POLICY TO BACKED UP 1 TIMES TO DEVICE TYPE &&DEVTYPE;
+
+# ---- Optimization: skip files already backed up identically -----------------
+CONFIGURE BACKUP OPTIMIZATION ON;
+
+# ---- Snapshot controlfile location is left at its site default (not forced). -
+
+# Echo the resulting configuration for the wrapper's postcheck/diff.
+SHOW ALL;

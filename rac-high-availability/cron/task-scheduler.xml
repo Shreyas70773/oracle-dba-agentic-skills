@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - RAC / High Availability : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs a structural / recovery / fencing action - OCR/voting
+  restore, node add/remove, SCAN identity change, eviction remediation, GI
+  rolling restart, and the full Application Continuity rollout are TIER 3, live
+  in references\runbooks.md, and are human-driven (Require-ApprovalToken).
+  Never schedule a T3 action. T2 jobs require --execute (dry-run is default).
+
+  WHAT IS schedulable here:
+    * read-only host Clusterware status snapshot (T1) - safe on a timer
+    * OCR manual backup (T2) - write-only, never alters the live OCR (ROOT/admin)
+  WHAT IS NOT scheduled (situational T2, run by hand with --execute):
+    * instance start/stop, service add/start/stop/modify/relocate/remove,
+      VIP/SCAN stop/start, SCAN port change - deliberate maintenance, not timers.
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\rac-high-availability
+  Run the Clusterware snapshot under the Grid Infrastructure owner account; run
+  the OCR manual backup under an administrator account (ocrconfig -manualbackup
+  needs elevation). SQLcl reports use the wallet-backed saved connection
+  dba_ai_conn; host GI tools use OS / Grid-owner authentication. Secrets come
+  from the wallet only - never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt.
+
+  schtasks /Create /TN "OracleDBA\RAC\Clusterware-Diag" /SC DAILY /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\rac-high-availability\scripts\clusterware_diag.ps1"
+  schtasks /Create /TN "OracleDBA\RAC\OCR-ManualBackup" /SC WEEKLY /D SUN /ST 01:00 /RL HIGHEST /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\rac-high-availability\scripts\ocr_backup.ps1 manualbackup --execute"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. Save each <Task>...</Task> block
+  to its own .xml and import with:
+      schtasks /Create /TN "OracleDBA\RAC\Clusterware-Diag" /XML clusterware-diag.xml /RU <svc-account> /RP *
+  The first <Task> element below (Clusterware-Diag) is ready to import as-is;
+  the OCR-ManualBackup template follows as a commented block - copy it to its
+  own file to use it (and run it under an elevated principal).
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-rac-high-availability</Author>
+    <Description>T1 read-only daily Grid Infrastructure / Clusterware status snapshot (crsctl/srvctl/olsnodes/ocrcheck). Read-only; no --execute. Run as the Grid Infrastructure owner.</Description>
+    <URI>\OracleDBA\RAC\Clusterware-Diag</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-04T06:30:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay>
+        <DaysInterval>1</DaysInterval>
+      </ScheduleByDay>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\rac-high-availability\scripts\clusterware_diag.ps1"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATE (copy the <Task>...</Task> into its own .xml file)
+  Only the Description + Trigger + Arguments + RunLevel change; the
+  RegistrationInfo / Principals / Settings blocks above apply otherwise.
+  =============================================================================
+
+  OCR-ManualBackup  (T2, weekly Sun 01:00, ELEVATED / root-equivalent)
+    Description: T2 weekly OCR manual backup (ocrconfig -manualbackup). Write-only -
+                 never alters the live OCR. Idempotent: no-ops if a manual backup
+                 younger than --window-hours (default 24) exists. Requires elevation.
+                 Restoring OCR is TIER 3 (references\runbooks.md#ocr-voting), never scheduled.
+    RunLevel:    HighestAvailable  (ocrconfig -manualbackup needs admin/root)
+    Arguments:   -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\rac-high-availability\scripts\ocr_backup.ps1" manualbackup --execute
+    Trigger:     ScheduleByWeek Sunday @ 2026-01-04T01:00:00
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): OCR/voting-disk restore/replace,
+  node add/remove, new node VIP / SCAN name or VIP-set change, eviction/
+  split-brain remediation, interconnect (private NIC/HAIP) change, GI rolling
+  restart/patch, full Application Continuity architecture rollout. See
+  references\runbooks.md (Require-ApprovalToken).
+  Also NOT scheduled (situational T2, run by hand with --execute): instance
+  start/stop, service add/start/stop/modify/relocate/remove, VIP/SCAN stop/start,
+  SCAN port change, AC/TAF and load-balancing attribute changes.
+  =============================================================================
+-->

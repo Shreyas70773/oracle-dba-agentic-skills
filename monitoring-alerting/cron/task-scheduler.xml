@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Monitoring & Alerting : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe, read-only) checks ONLY. These never mutate the
+  database; they emit KEYVAL metrics + threshold findings and exit 0 (the
+  availability check exits non-zero on a real outage so a pager fires).
+
+  NOT scheduled here (run on demand / event-driven, not on a timer):
+    raise_ticket.ps1 (T2, invoked BY a check that has a finding),
+    tune_thresholds.ps1 (T2, human-judgement edit),
+    oem_agent_deploy.ps1 (T2, one-off host onboarding),
+    monitoring_template_setup.ps1 (T2, one-off metric-extension setup),
+    everything in references\runbooks.md (T3, human-driven, approval-gated).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope; ADRCI / lsnrctl / crsctl / srvctl
+  need the Grid/DB environment available to that account.
+  Secrets come from the wallet only - never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every check with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. -File = full path to the .ps1 under ODB_HOME\scripts\checks.
+
+  schtasks /Create /TN "OracleDBA\Monitoring\DbInstance"   /SC MINUTE /MO 2  /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_db_instance.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\Listener"     /SC MINUTE /MO 5  /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_listener.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\DataGuardLag" /SC MINUTE /MO 5  /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_dataguard_lag.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\RacInstance"  /SC MINUTE /MO 5  /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_rac_instance.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\RacMonitor"   /SC MINUTE /MO 5  /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\rac_monitor.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\BlockingLocks" /SC MINUTE /MO 5 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_blocking_locks.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\HostResources" /SC MINUTE /MO 5 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_host_resources.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\Sessions"     /SC MINUTE /MO 10 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_session_count.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\LongQueries"  /SC MINUTE /MO 10 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_long_running_queries.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\AlertLog"     /SC MINUTE /MO 10 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_alert_log.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\Tablespace"   /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_tablespace_usage.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\TempUndo"     /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_temp_undo_usage.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\Fra"          /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_fra_usage.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\Asm"          /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_asm_diskgroup.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\DatafileStatus" /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_datafile_status.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\FailedLogins" /SC MINUTE /MO 15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_failed_logins.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\ArchivelogRate" /SC HOURLY     /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_archivelog_rate.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\SchedulerJobs" /SC MINUTE /MO 30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_scheduler_jobs.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\InvalidObjects" /SC DAILY /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_invalid_objects.ps1"
+  schtasks /Create /TN "OracleDBA\Monitoring\BackupHealth" /SC DAILY /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_backup_health.ps1"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. The first <Task> below (DbInstance)
+  is ready to import as-is; the rest are commented templates - copy one out to its
+  own .xml and import with:
+      schtasks /Create /TN "OracleDBA\Monitoring\DbInstance" /XML db-instance.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-monitoring-alerting</Author>
+    <Description>T1 read-only DB up/down + instance availability check every 2 minutes. Exits non-zero on a real outage (pager signal). No database mutation.</Description>
+    <URI>\OracleDBA\Monitoring\DbInstance</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT2M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\monitoring-alerting\scripts\checks\check_db_instance.ps1"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file). Only the
+  Description + Trigger + Arguments change; the RegistrationInfo / Principals /
+  Settings blocks above apply unchanged (raise ExecutionTimeLimit for hourly/daily).
+  =============================================================================
+
+  Listener        (T1, every 5 min)  -File ...\scripts\checks\check_listener.ps1            Trigger: <TimeTrigger><Repetition><Interval>PT5M</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary></TimeTrigger>
+  DataGuardLag    (T1, every 5 min)  -File ...\scripts\checks\check_dataguard_lag.ps1        Trigger: PT5M
+  RacInstance     (T1, every 5 min)  -File ...\scripts\checks\check_rac_instance.ps1         Trigger: PT5M   (RAC/GI hosts only)
+  RacMonitor      (T1, every 5 min)  -File ...\scripts\checks\rac_monitor.ps1                Trigger: PT5M   (RAC/GI hosts only; crsctl/srvctl)
+  BlockingLocks   (T1, every 5 min)  -File ...\scripts\checks\check_blocking_locks.ps1       Trigger: PT5M
+  HostResources   (T1, every 5 min)  -File ...\scripts\checks\check_host_resources.ps1       Trigger: PT5M
+  Sessions        (T1, every 10 min) -File ...\scripts\checks\check_session_count.ps1        Trigger: PT10M
+  LongQueries     (T1, every 10 min) -File ...\scripts\checks\check_long_running_queries.ps1 Trigger: PT10M
+  AlertLog        (T1, every 10 min) -File ...\scripts\checks\check_alert_log.ps1            Trigger: PT10M
+  Tablespace      (T1, every 15 min) -File ...\scripts\checks\check_tablespace_usage.ps1     Trigger: PT15M
+  TempUndo        (T1, every 15 min) -File ...\scripts\checks\check_temp_undo_usage.ps1      Trigger: PT15M
+  Fra             (T1, every 15 min) -File ...\scripts\checks\check_fra_usage.ps1            Trigger: PT15M
+  Asm             (T1, every 15 min) -File ...\scripts\checks\check_asm_diskgroup.ps1        Trigger: PT15M
+  DatafileStatus  (T1, every 15 min) -File ...\scripts\checks\check_datafile_status.ps1      Trigger: PT15M
+  FailedLogins    (T1, every 15 min) -File ...\scripts\checks\check_failed_logins.ps1        Trigger: PT15M
+  ArchivelogRate  (T1, hourly)       -File ...\scripts\checks\check_archivelog_rate.ps1      Trigger: <CalendarTrigger><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>... or PT1H repetition
+  SchedulerJobs   (T1, every 30 min) -File ...\scripts\checks\check_scheduler_jobs.ps1       Trigger: PT30M
+  InvalidObjects  (T1, daily 06:30)  -File ...\scripts\checks\check_invalid_objects.ps1      Trigger: <CalendarTrigger><StartBoundary>2026-01-01T06:30:00</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>
+  BackupHealth    (T1, daily 07:00)  -File ...\scripts\checks\check_backup_health.ps1        Trigger: ScheduleByDay @ 07:00
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): Data Guard role transition,
+  FRA-full reclaim, listener restart, RAC node/clusterware recovery.
+  See references\runbooks.md (Require-ApprovalToken). Never schedule remediation.
+  =============================================================================
+-->

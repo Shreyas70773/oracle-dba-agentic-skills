@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - User, Role & Access Management : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe, read-only) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs a T3 action - proxy-auth / CMU / EUS setup, DROP USER, and
+  DBA-class grants are TIER 3, live in references\runbooks.md, and are human-driven
+  (Require-ApprovalToken). Never schedule a T3 action.
+
+  The scheduled jobs below are all READ-ONLY reviews (recertification, expiry sweep,
+  privilege/profile/directory inventories). T2 actions (create/lock/grant/profile apply/
+  verify-function install) are run on demand with --execute under change control, not on
+  an unattended schedule.
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl saved
+  connection dba_ai_conn is in scope. On Data Guard, run reviews against the PRIMARY.
+  Secrets come from the wallet only - never put credentials in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. Each /TR is the full path to the .ps1 under ODB_HOME\scripts.
+
+  schtasks /Create /TN "OracleDBA\URAC\Expired-Report"   /SC DAILY  /ST 06:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\expired_accounts.ps1 report -Days 14"
+  schtasks /Create /TN "OracleDBA\URAC\Access-Review"    /SC WEEKLY /D MON /ST 07:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\access_review.ps1 -DormantDays 90"
+  schtasks /Create /TN "OracleDBA\URAC\Priv-Review"      /SC WEEKLY /D MON /ST 07:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\grant_privilege.ps1 review"
+  schtasks /Create /TN "OracleDBA\URAC\Profile-List"     /SC WEEKLY /D MON /ST 07:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\profile_manage.ps1 list"
+  schtasks /Create /TN "OracleDBA\URAC\Directory-Review" /SC WEEKLY /D MON /ST 08:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\directory_integration_review.ps1 all"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. The first <Task> element below
+  (Access-Review) is ready to import as-is:
+      schtasks /Create /TN "OracleDBA\URAC\Access-Review" /XML access-review.xml /RU <svc-account> /RP *
+  The remaining jobs are provided as commented templates - copy one out to its own .xml.
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-user-role-access-management</Author>
+    <Description>T1 weekly access review / recertification evidence pack (read-only): account inventory, dormant accounts, privileged role membership, ANY privileges, grantable object grants, proxy relationships, default-password accounts. Read-only; no --execute.</Description>
+    <URI>\OracleDBA\URAC\Access-Review</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-05T07:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><Monday /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\access_review.ps1" -DormantDays 90</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file)
+  Only the Description + Trigger + Arguments change; the RegistrationInfo /
+  Principals / Settings blocks above apply unchanged.
+  =============================================================================
+
+  Expired-Report  (T1 read-only, daily 06:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\expired_accounts.ps1" report -Days 14
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:00
+
+  Priv-Review  (T1 read-only, weekly Mon 07:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\grant_privilege.ps1" review
+    Trigger:   ScheduleByWeek Monday @ 07:30
+
+  Profile-List  (T1 read-only, weekly Mon 07:45)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\profile_manage.ps1" list
+    Trigger:   ScheduleByWeek Monday @ 07:45
+
+  Directory-Review  (T1 read-only, weekly Mon 08:00)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\user-role-access-management\scripts\directory_integration_review.ps1" all
+    Trigger:   ScheduleByWeek Monday @ 08:00
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): proxy authentication setup, CMU / LDAP / AD
+  integration, Enterprise User Security (EUS) setup, DROP USER, and DBA-class privileged
+  grants. See references\runbooks.md (#proxy-auth, #cmu, #eus, #drop-user, #privileged-grant).
+  =============================================================================
+-->

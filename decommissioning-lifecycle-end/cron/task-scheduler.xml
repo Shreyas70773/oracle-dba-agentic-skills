@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Decommissioning & Lifecycle End : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe, read-only) and T2 (reversible, dry-run by default) jobs
+  only. NOTHING here drops, purges, or destroys anything: DROP DATABASE, DROP USER,
+  retention purge, and secure destruction are all TIER 3, live in references\runbooks.md,
+  and are human-driven (Require-ApprovalToken). Never schedule a destruction.
+
+  Most decommissioning steps are ONE-TIME (park, final backup, drop) and are run by
+  hand from a change ticket, NOT as cron work. The tasks below are the recurring, safe
+  parts: read-only lifecycle reporting and an optional periodic retention-archive
+  refresh. T2 jobs need the execute flag (dry-run is the default; append it to the /TR command).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl saved
+  connection dba_ai_conn (and the expdp wallet alias) is in scope. Secrets come from
+  the wallet only; never put credentials in this file.
+
+  .........................................................................
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  .........................................................................
+  Run from an elevated prompt. Each /TR command below is shown WITHOUT line wraps.
+  The OPTIONAL archive-refresh task appends the execute flag (two dashes execute)
+  to its .ps1 path so it actually runs; omit it for a preview-only run.
+
+      schtasks /Create /TN "OracleDBA\Decommission\Inventory" /SC WEEKLY /D MON /ST 06:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\predecommission_inventory.ps1"
+      schtasks /Create /TN "OracleDBA\Decommission\LicenseInventory" /SC WEEKLY /D MON /ST 06:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\license_inventory.ps1"
+      schtasks /Create /TN "OracleDBA\Decommission\RetentionCompliance" /SC WEEKLY /D MON /ST 06:30 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\checks\retention_compliance.ps1"
+      schtasks /Create /TN "OracleDBA\Decommission\DestructionReady" /SC WEEKLY /D MON /ST 06:45 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\checks\destruction_readiness.ps1"
+
+  OPTIONAL T2 (only while actively winding a DB down; idempotent same-day no-op).
+  Append the execute flag (two dashes execute) after the .ps1 path:
+      schtasks /Create /TN "OracleDBA\Decommission\ArchiveRefresh" /SC WEEKLY /D SUN /ST 02:00 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\archive_export.ps1 -Directory ARCHIVE_DIR -Mode full -Compression METADATA_ONLY"
+
+  .........................................................................
+  OPTION B - import a single task from XML
+  .........................................................................
+  Task Scheduler imports ONE <Task> per file. The first <Task> below (Inventory) is
+  ready to import as-is; the rest are commented templates: copy one out to its own
+  .xml to use it.
+      schtasks /Create /TN "OracleDBA\Decommission\Inventory" /XML inventory.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-decommissioning-lifecycle-end</Author>
+    <Description>T1 weekly read-only pre-decommission inventory snapshot (identity, size, schemas, sessions, links, jobs, DG role, last-backup age). Read-only; no changes.</Description>
+    <URI>\OracleDBA\Decommission\Inventory</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <CalendarTrigger>
+      <StartBoundary>2026-01-05T06:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByWeek>
+        <DaysOfWeek><Monday /></DaysOfWeek>
+        <WeeksInterval>1</WeeksInterval>
+      </ScheduleByWeek>
+    </CalendarTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\predecommission_inventory.ps1"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file)
+  Only the Description, Trigger, and Arguments change; the RegistrationInfo,
+  Principals, and Settings blocks above apply unchanged.
+  =============================================================================
+
+  LicenseInventory  (T1 read-only, weekly Mon 06:15)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\license_inventory.ps1"
+    Trigger:   ScheduleByWeek Monday @ 06:15
+
+  RetentionCompliance  (T1 read-only, weekly Mon 06:30)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\checks\retention_compliance.ps1"
+    Trigger:   ScheduleByWeek Monday @ 06:30
+
+  DestructionReady  (T1 read-only, weekly Mon 06:45)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\checks\destruction_readiness.ps1"
+    Trigger:   ScheduleByWeek Monday @ 06:45
+
+  ArchiveRefresh  (T2 reversible, OPTIONAL, weekly Sun 02:00, only while winding a DB down)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\decommissioning-lifecycle-end\scripts\archive_export.ps1" -Directory ARCHIVE_DIR -Mode full -Compression METADATA_ONLY (append the execute flag to actually run)
+    Trigger:   ScheduleByWeek Sunday @ 02:00
+
+  =============================================================================
+  NOT scheduled (one-time and/or TIER 3, human-driven only):
+    Final pre-decommission backup (final_backup.ps1): one-time, run by hand.
+    Park / orderly shutdown (park_database.ps1): one-time.
+    Schema quarantine (schema_cleanup.ps1): run on demand during cleanup.
+    DROP DATABASE / DROP USER / retention purge / secure destruction / license
+    reclamation: all TIER 3 (references\runbooks.md), Require-ApprovalToken.
+  =============================================================================
+-->

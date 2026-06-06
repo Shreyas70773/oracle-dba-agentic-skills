@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-16"?>
+<!--
+  =============================================================================
+  Oracle DBA - Space & Storage Management : Windows Task Scheduler definitions
+  =============================================================================
+  Schedulable T1 (observe) and T2 (reversible, dry-run-default) jobs only.
+  NOTHING here performs a shrink, drop, ILM apply, or undo-tablespace switch -
+  all of those are TIER 3, live in references\runbooks.md, and are human-driven
+  (Require-ApprovalToken). Never schedule a destructive/structural action.
+  T2 jobs require --execute (dry-run is the default).
+
+  Adjust ODB_HOME below to your real install root before registering:
+      C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management
+  Run each task under a service account whose Oracle Wallet entry for the SQLcl
+  saved connection dba_ai_conn is in scope and that can run rman/adrci/sqlplus
+  (OS auth) on this host. Secrets come from the wallet only - never in this file.
+
+  -------------------------------------------------------------------------
+  OPTION A - register every job with schtasks.exe (recommended; one task each)
+  -------------------------------------------------------------------------
+  Run from an elevated prompt. Edit the path to your install root + log/audit dirs.
+
+  schtasks /Create /TN "OracleDBA\Storage\SpaceHealth"  /SC DAILY  /ST 06:00 /TR "sql -S -L -name dba_ai_conn @C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\sql\space_overview.sql"
+  schtasks /Create /TN "OracleDBA\Storage\ArchCleanup"  /SC HOURLY /MO 4 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\archivelog_cleanup.ps1 -BeforeDays 1 --execute"
+  schtasks /Create /TN "OracleDBA\Storage\FraReclaim"   /SC HOURLY /MO 6 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\fra_reclaim.ps1 --execute"
+  schtasks /Create /TN "OracleDBA\Storage\DiagCleanup"  /SC DAILY  /ST 03:15 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\diag_cleanup.ps1 -AgeDays 30 -AuditDir C:\app\oracle\admin\CDB\adump --execute"
+  schtasks /Create /TN "OracleDBA\Storage\LsnrLogRotate" /SC WEEKLY /D SUN /ST 03:20 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\log_rotate.ps1 -LogFile C:\app\oracle\diag\tnslsnr\HOST\listener\trace\listener.log -MaxMb 100 -KeepDays 30 --execute"
+  schtasks /Create /TN "OracleDBA\Storage\AlertLogRotate" /SC WEEKLY /D SUN /ST 03:25 /TR "powershell -NonInteractive -NoProfile -ExecutionPolicy Bypass -File C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\log_rotate.ps1 -LogFile C:\app\oracle\diag\rdbms\cdb\CDB\trace\alert_CDB.log -MaxMb 100 -KeepDays 30 --execute"
+
+  -------------------------------------------------------------------------
+  OPTION B - import a single task from XML
+  -------------------------------------------------------------------------
+  Task Scheduler imports ONE <Task> per file. The first <Task> below
+  (ArchCleanup) is ready to import; the rest are commented templates.
+      schtasks /Create /TN "OracleDBA\Storage\ArchCleanup" /XML arch-cleanup.xml /RU <svc-account> /RP *
+  =============================================================================
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>oracle-dba-space-storage-management</Author>
+    <Description>T2 archivelog cleanup: RMAN crosscheck + bounded DELETE of applied-to-standby AND backed-up archived logs completed before now-1day. Dry-run is default; --execute required. Refuses recovery-required logs (those are T3, runbook-only).</Description>
+    <URI>\OracleDBA\Storage\ArchCleanup</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT4H</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-04T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>Password</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>powershell.exe</Command>
+      <Arguments>-NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\archivelog_cleanup.ps1" -BeforeDays 1 --execute</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+<!--
+  =============================================================================
+  ADDITIONAL TASK TEMPLATES (copy each into its own .xml file). Only the
+  Description + Trigger + Arguments change; RegistrationInfo / Principals /
+  Settings blocks above apply unchanged.
+  =============================================================================
+
+  SpaceHealth  (T1 read-only, daily 06:00)
+    Command:   sql.exe
+    Arguments: -S -L -name dba_ai_conn @"C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\sql\space_overview.sql"
+    Trigger:   ScheduleByDay DaysInterval 1 @ 06:00
+
+  FraReclaim  (T2, every 6h)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\fra_reclaim.ps1" --execute
+    Trigger:   <TimeTrigger><Repetition><Interval>PT6H</Interval></Repetition><StartBoundary>2026-01-04T00:30:00</StartBoundary></TimeTrigger>
+
+  DiagCleanup  (T2, daily 03:15)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\diag_cleanup.ps1" -AgeDays 30 -AuditDir C:\app\oracle\admin\CDB\adump --execute
+    Trigger:   ScheduleByDay DaysInterval 1 @ 03:15
+
+  LsnrLogRotate  (T2, weekly Sun 03:20)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\log_rotate.ps1" -LogFile C:\app\oracle\diag\tnslsnr\HOST\listener\trace\listener.log -MaxMb 100 -KeepDays 30 --execute
+    Trigger:   ScheduleByWeek Sunday @ 03:20
+
+  AlertLogRotate  (T2, weekly Sun 03:25)
+    Arguments: -NonInteractive -NoProfile -ExecutionPolicy Bypass -File "C:\oracle-dba\.claude\skills\oracle-dba\space-storage-management\scripts\log_rotate.ps1" -LogFile C:\app\oracle\diag\rdbms\cdb\CDB\trace\alert_CDB.log -MaxMb 100 -KeepDays 30 --execute
+    Trigger:   ScheduleByWeek Sunday @ 03:25
+
+  =============================================================================
+  NOT scheduled (TIER 3, human-driven only): segment/datafile SHRINK, DROP
+  DATAFILE / DROP TEMPFILE, ASM DROP DISK, storage-tiering / ILM (ADO) apply,
+  undo-tablespace switch/replace. See references\runbooks.md (Require-ApprovalToken).
+  =============================================================================
+-->
