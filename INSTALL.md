@@ -3,6 +3,12 @@
 This SUPER library is designed to run **natively on a database VM** (or any host with the DB
 reachable) through Claude Code, combining executable action skills with vendored Oracle knowledge.
 
+> **Onboarding more than one VM?** Skip the manual steps below and use the **fleet onboarder** —
+> one command sets up SSH, deploys the repo, saves the SQLcl connection, and registers both MCP
+> servers (namespaced per VM) for every VM in an inventory file. See [`fleet/README.md`](fleet/README.md):
+> `python3 fleet/onboard.py --inventory fleet/inventory.json`. The manual single-VM steps below are
+> still useful to understand what the onboarder automates.
+
 ## 1. Install the skill library
 
 Drop the whole `oracle-dba-super/` tree into your Claude Code skills directory:

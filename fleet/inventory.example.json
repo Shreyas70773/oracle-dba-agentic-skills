@@ -1,0 +1,29 @@
+{
+  "control": {
+    "ssh_key": "~/.ssh/oracle_fleet_key",
+    "mcp_config": "~/.mcp.json"
+  },
+  "vms": [
+    {
+      "name": "linux8",
+      "ssh_host": "127.0.0.1",
+      "ssh_port": 2222,
+      "ssh_user": "oracle",
+      "remote_repo_dir": "/home/oracle/oracle-dba-agentic-skills",
+      "sqlcl": {
+        "enabled": true,
+        "conn_name": "dba_ai_conn",
+        "db_user": "DBA_AI",
+        "db_connect": "//localhost:1521/FREEPDB1"
+      }
+    },
+    {
+      "name": "ggsrv1",
+      "ssh_host": "127.0.0.1",
+      "ssh_port": 2223,
+      "ssh_user": "oracle",
+      "remote_repo_dir": "/home/oracle/oracle-dba-agentic-skills",
+      "sqlcl": { "enabled": false }
+    }
+  ]
+}

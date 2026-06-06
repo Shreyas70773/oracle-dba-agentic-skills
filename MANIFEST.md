@@ -16,6 +16,7 @@ alongside the `oracle/skills` `db` knowledge domain (UPL-1.0 — see `NOTICE.md`
 | **VM setup** | `bootstrap/` | Linux + Windows bootstrap | `bootstrap.sh`, `bootstrap.ps1`, `README.md` |
 | **Host-ops MCP** | `mcp-server/` | guarded gateway MCP (BUILT) | `oracle_dba_ops_mcp.py` + `selftest.py` (12/12) + `README.md` |
 | **Install/validate** | `install.sh`, `install.ps1` | npx-skills-style install + validation suite | 2 |
+| **Fleet onboarding** | `fleet/` | one-command multi-VM onboarder (SSH + deploy + SQLcl conn + register both MCPs, namespaced per VM) | `onboard.py` + `inventory.example.json` + `README.md` |
 
 ## Action domains (executable, tier T1/T2/T3)
 

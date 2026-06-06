@@ -297,6 +297,28 @@ SQL> conn -save dba_ai_conn -savepwd <DBA_AI_USER>/<pwd>@//<host>:1521/<service>
 
 Full VM walkthrough: [`INSTALL.md`](INSTALL.md).
 
+### Onboarding a fleet (many VMs) — one command
+
+Setting up each VM by hand (SSH keys, repo copy, saving the SQLcl connection, registering MCP
+servers) is tedious and error-prone. The **fleet onboarder** does it all from an inventory file:
+
+```bash
+cp fleet/inventory.example.json fleet/inventory.json     # list your VMs (no passwords in here)
+python3 fleet/onboard.py --inventory fleet/inventory.json --dry-run   # preview
+python3 fleet/onboard.py --inventory fleet/inventory.json             # onboard them all
+```
+
+Per VM it installs the SSH key, deploys the repo, runs the self-test, **saves the SQLcl
+`dba_ai_conn` wallet connection**, and registers **both** MCP servers — namespaced
+(`oracle-dba-ops-<vm>`, `sqlcl-<vm>`) so multiple VMs coexist. You type each VM's SSH and DB
+password **once** when prompted; nothing is stored on disk or on a command line. It writes
+`.mcp.json` directly (more reliable than `claude mcp add`). Details + troubleshooting:
+[`fleet/README.md`](fleet/README.md).
+
+> **Linux fleets & `.ps1`:** the MCP servers run **on each Linux VM** (over SSH), so they
+> auto-select the `.sh` scripts — the `.ps1` files are simply unused there (they exist for
+> Windows-host deployments). No action needed; it's not a mismatch in practice.
+
 ---
 
 ## Usage walkthroughs
